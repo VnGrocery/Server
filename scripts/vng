@@ -163,11 +163,21 @@ api_port() {
   echo "${port:-5050}"
 }
 
+# Host port the admin console is published on, matching WEB_PORT in the compose
+# file.
+web_port() {
+  local port=""
+  [[ -f "$SERVER_DIR/.env" ]] &&
+    port="$(grep -E '^WEB_PORT=' "$SERVER_DIR/.env" | cut -d= -f2- || true)"
+  echo "${port:-3000}"
+}
+
 summary() {
   cat <<EOF
 
 Stack is up (profile=$PROFILE, chain=$CHAIN). Endpoints:
   API            http://localhost:$(api_port)/health
+  Admin console  http://localhost:$(web_port)
   MongoDB        mongodb://localhost:27017
   Vault          http://localhost:8200
   IPFS API       http://localhost:5001

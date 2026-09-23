@@ -59,6 +59,30 @@ services:
       - vngrocery_app
     restart: unless-stopped
 
+  # The admin console (../Website), built by its own Dockerfile and served as
+  # static files by nginx. It is in this stack so one `./scripts/vng up` brings
+  # up everything a demo needs instead of a second compose project nobody
+  # remembers to start.
+  #
+  # No proxy to the API: the browser runs outside this network, so the console
+  # calls the API on the host's published port. Its default base URL is
+  # `<the host you opened it on>:5050/v1`, which is exactly what `api` below
+  # publishes, and the API answers CORS `*`. Serving it from a different host
+  # than the API means setting the base URL on the console's own login screen.
+  web:
+    build:
+      context: ../Website
+      dockerfile: Dockerfile
+    container_name: vngrocery-web
+    ports:
+      - "${WEB_PORT:-3000}:80"
+    # No depends_on. nginx serves the console without the API, and the API
+    # waits on a healthy Vault - chaining the two means a sealed Vault also
+    # takes away the login screen that would have said so.
+    networks:
+      - vngrocery_app
+    restart: unless-stopped
+
   mongo:
     image: mongo:7
     container_name: vngrocery-mongo

@@ -83,6 +83,9 @@ type CreateProductFreshnessReportRequest struct {
 	Comment    string  `json:"comment"`
 	ImageHash  string  `json:"imageHash"`
 	ImageCID   string  `json:"imageCid"`
+
+	// "manual" or "device". Anything else is read as manual.
+	ScoreSource string `json:"scoreSource"`
 }
 
 type ModerateProductFreshnessReportRequest struct {
@@ -92,12 +95,25 @@ type ModerateProductFreshnessReportRequest struct {
 }
 
 type ProductFreshnessReportResponse struct {
-	ReportID          string     `json:"reportId"`
-	ProductID         string     `json:"productId"`
-	ShopID            string     `json:"shopId"`
-	ReporterUserID    string     `json:"reporterUserId"`
-	Status            string     `json:"status"`
-	ReviewStatus      string     `json:"reviewStatus,omitempty"`
+	ReportID       string `json:"reportId"`
+	ProductID      string `json:"productId"`
+	ShopID         string `json:"shopId"`
+	ReporterUserID string `json:"reporterUserId"`
+	Status         string `json:"status"`
+	ReviewStatus   string `json:"reviewStatus,omitempty"`
+	ScoreSource    string `json:"scoreSource,omitempty"`
+
+	// The server's own re-score, sent alongside the reporter's so a client can
+	// show both. Omitted until the review has actually run - an absent aiScore
+	// means "not checked yet", which is not the same as a score of 0.
+	AIScore      float64 `json:"aiScore,omitempty"`
+	AICategory   string  `json:"aiCategory,omitempty"`
+	AIConfidence float64 `json:"aiConfidence,omitempty"`
+	ReviewNote   string  `json:"reviewNote,omitempty"`
+
+	ReviewedAt        *time.Time `json:"reviewedAt,omitempty"`
+	ChainAnchorStatus string     `json:"chainAnchorStatus,omitempty"`
+	ChainTxHash       string     `json:"chainTxHash,omitempty"`
 	Version           int        `json:"version"`
 	Score             float64    `json:"score"`
 	Category          string     `json:"category"`

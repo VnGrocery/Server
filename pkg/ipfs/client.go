@@ -90,3 +90,57 @@ func (c *Client) AddBytes(ctx context.Context, filename string, data []byte) (Ad
 	}
 	return result, nil
 }
+
+// FetchBytes reads back content stored under cid.
+//
+// Read through the gateway rather than the API: the gateway is the same path a
+// buyer's phone uses to look at the picture, so a review that succeeds here
+// cannot have scored something the reader will never be served.
+//
+// limit caps how much is read. An unbounded read of a CID the server did not
+// choose would let one oversized object exhaust the process.
+func (c *Client) FetchBytes(ctx context.Context, cid string, limit int64) ([]byte, error) {
+	cid = strings.TrimSpace(cid)
+	if c == nil || c.gatewayURL == "" {
+		return nil, fmt.Errorf("IPFS_GATEWAY_URL is required to read content back")
+	}
+	if cid == "" {
+		return nil, fmt.Errorf("cid is required")
+	}
+	if limit <= 0 {
+		return nil, fmt.Errorf("limit must be greater than 0")
+	}
+
+	// path.Clean on a rooted join, then drop the leading slash: a cid carrying
+	// "../" must not be able to climb out of /ipfs/ and address the gateway's
+	// own endpoints.
+	endpoint := c.gatewayURL + "/ipfs/" + path.Clean("/"+cid)[1:]
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to build ipfs fetch request: %w", err)
+	}
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read from ipfs: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= http.StatusBadRequest {
+		return nil, fmt.Errorf("ipfs fetch failed: status=%d cid=%s", resp.StatusCode, cid)
+	}
+
+	// limit+1 so a body sitting exactly on the cap can be told apart from one
+	// that was truncated; a truncated image would score as a corrupt image.
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return nil, fmt.Errorf("failed to read ipfs body: %w", err)
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("ipfs content for %s exceeds %d bytes", cid, limit)
+	}
+	if len(data) == 0 {
+		return nil, fmt.Errorf("ipfs returned no content for %s", cid)
+	}
+	return data, nil
+}

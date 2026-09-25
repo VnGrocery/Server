@@ -81,8 +81,12 @@ func main() {
 	jwtService := authservice.NewJWTService(cfg.JWTSecret, "vngrocery")
 	var visionScorer visionservice.ImageScorer = visionservice.NewService(nil)
 	if cfg.HasVisionProvider() {
-		visionClient := visionpkg.NewOpenAIClient(cfg)
-		visionScorer = visionservice.NewService(visionClient)
+		var visionProvider visionservice.Provider = visionpkg.NewOpenAIClient(cfg)
+		if cfg.UsesHeuristicVision() {
+			visionProvider = visionpkg.NewEstimator()
+			log.Printf("vision scoring uses the offline %s estimator: colour and edge measurements, not a trained model", visionpkg.EstimatorProviderName)
+		}
+		visionScorer = visionservice.NewService(visionProvider)
 	}
 	var rateLimitStore middleware.RateLimitStore
 	var pledgeRepository repository.PledgeRepository
@@ -189,6 +193,7 @@ func main() {
 	}
 	integrityManager = integrityservice.NewService(pledgeRepository, nil, auditLogger)
 	integrityManager.SetShopRepository(shopRepository)
+	integrityManager.SetFreshnessReportRepository(productFreshnessReportRepository)
 	if cfg.BesuEnabled {
 		besuClient := besupkg.NewClient(besupkg.Config{
 			RPCURL:          cfg.BesuRPCURL,
@@ -202,6 +207,7 @@ func main() {
 		})
 		integrityManager = integrityservice.NewService(pledgeRepository, besuClientAdapter{client: besuClient}, auditLogger)
 		integrityManager.SetShopRepository(shopRepository)
+		integrityManager.SetFreshnessReportRepository(productFreshnessReportRepository)
 		if cfg.BesuWorkerEnabled {
 			integrityManager.StartBackground(appCtx, integrityservice.WorkerConfig{
 				PendingInterval: time.Duration(mustParseInt(cfg.BesuPendingIntervalSec, 3)) * time.Second,
@@ -266,6 +272,17 @@ func main() {
 	settingsService := settingsservice.NewService(settingsRepository, auditLogger)
 	productManager.SetSettings(settingsService)
 	buyerCheckService.SetSettings(settingsService)
+	// The review queue re-scores every submitted freshness report from the stored
+	// image. Off unless both halves are present: without an image store there is
+	// nothing to re-score and without a scorer there is no second opinion, and in
+	// either case reports must stay pending rather than be marked verified on no
+	// evidence.
+	if ipfsClient != nil && cfg.HasVisionProvider() {
+		productManager.SetFreshnessReviewDeps(ipfsClient, visionScorer, integrityManager)
+		productManager.StartFreshnessReviewWorker(appCtx, time.Duration(mustParseInt(cfg.FreshnessReviewIntervalSec, 15))*time.Second)
+	} else {
+		log.Printf("freshness review queue is disabled (ipfs=%t vision=%t): reports stay pending and none will be anchored", ipfsClient != nil, cfg.HasVisionProvider())
+	}
 	authMiddleware := middleware.NewAuthRequired(jwtService)
 	adminMiddleware := middleware.NewAdminRequired(userRepository)
 	healthHandler := handler.NewHealthHandler()

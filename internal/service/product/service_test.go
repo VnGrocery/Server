@@ -43,6 +43,8 @@ type productFreshnessReportRepositoryStub struct {
 	listByProductID  func(ctx context.Context, productID string) ([]domain.ProductFreshnessReport, error)
 	listByReporterID func(ctx context.Context, reporterUserID string) ([]domain.ProductFreshnessReport, error)
 	list             func(ctx context.Context, filter repository.ProductFreshnessReportListFilter) ([]domain.ProductFreshnessReport, error)
+
+	listByReviewStatus func(ctx context.Context, reviewStatus string, limit int) ([]domain.ProductFreshnessReport, error)
 }
 
 func (s productFreshnessReportRepositoryStub) Save(ctx context.Context, report domain.ProductFreshnessReport) error {
@@ -77,6 +79,17 @@ func (s productFreshnessReportRepositoryStub) List(ctx context.Context, filter r
 	if s.list != nil {
 		return s.list(ctx, filter)
 	}
+	return nil, nil
+}
+
+func (s productFreshnessReportRepositoryStub) ListByReviewStatus(ctx context.Context, reviewStatus string, limit int) ([]domain.ProductFreshnessReport, error) {
+	if s.listByReviewStatus != nil {
+		return s.listByReviewStatus(ctx, reviewStatus, limit)
+	}
+	return nil, nil
+}
+
+func (s productFreshnessReportRepositoryStub) ListByChainAnchorStatus(ctx context.Context, status string, limit int) ([]domain.ProductFreshnessReport, error) {
 	return nil, nil
 }
 
@@ -245,8 +258,8 @@ func TestCreateFreshnessReport(t *testing.T) {
 			}
 			// Stored, not derived at read time: a row that does not say who
 			// scored it cannot be told apart from an AI one later.
-			if report.ReviewStatus != FreshnessReviewSelfReported {
-				t.Fatalf("expected reviewStatus %q, got %q", FreshnessReviewSelfReported, report.ReviewStatus)
+			if report.ReviewStatus != domain.FreshnessReviewPending {
+				t.Fatalf("expected reviewStatus %q, got %q", domain.FreshnessReviewPending, report.ReviewStatus)
 			}
 			return nil
 		},

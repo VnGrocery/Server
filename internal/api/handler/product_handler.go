@@ -281,6 +281,7 @@ func (h *ProductHandler) CreateFreshnessReport(c *gin.Context) {
 		Comment:        request.Comment,
 		ImageHash:      request.ImageHash,
 		ImageCID:       request.ImageCID,
+		ScoreSource:    request.ScoreSource,
 	})
 	if err != nil {
 		h.writeError(c, err)
@@ -415,6 +416,14 @@ func toProductFreshnessReportResponse(report domain.ProductFreshnessReport) dto.
 		ReporterUserID:    report.ReporterUserID,
 		Status:            report.Status,
 		ReviewStatus:      report.ReviewStatus,
+		ScoreSource:       report.ScoreSource,
+		AIScore:           report.AIScore,
+		AICategory:        report.AICategory,
+		AIConfidence:      report.AIConfidence,
+		ReviewNote:        report.ReviewNote,
+		ReviewedAt:        report.ReviewedAt,
+		ChainAnchorStatus: report.ChainAnchorStatus,
+		ChainTxHash:       report.ChainTxHash,
 		Version:           report.Version,
 		Score:             report.Score,
 		Category:          report.Category,

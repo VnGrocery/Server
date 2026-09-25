@@ -14,7 +14,7 @@ type WorkerConfig struct {
 }
 
 func (s *Service) StartBackground(ctx context.Context, cfg WorkerConfig) {
-	if s == nil || s.chain == nil || (s.pledges == nil && s.shops == nil && s.engagements == nil) {
+	if s == nil || s.chain == nil || (s.pledges == nil && s.shops == nil && s.engagements == nil && s.reports == nil) {
 		return
 	}
 
@@ -50,6 +50,11 @@ func (s *Service) StartBackground(ctx context.Context, cfg WorkerConfig) {
 			// product from costing one transaction per heart.
 			if err := s.ProcessPendingEngagementCounts(ctx, pendingBatch); err != nil {
 				log.Printf("integrity pending engagement anchor worker failed: %v", err)
+			}
+			// Only reports the review worker verified land in this queue; a
+			// disputed one keeps its row and never gets an anchor.
+			if err := s.ProcessPendingFreshnessReports(ctx, pendingBatch); err != nil {
+				log.Printf("integrity pending freshness anchor worker failed: %v", err)
 			}
 			select {
 			case <-ctx.Done():

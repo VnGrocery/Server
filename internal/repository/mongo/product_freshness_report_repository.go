@@ -57,6 +57,29 @@ func (r *ProductFreshnessReportRepository) List(ctx context.Context, filter repo
 	}
 	return r.listSorted(ctx, query)
 }
+func (r *ProductFreshnessReportRepository) ListByReviewStatus(ctx context.Context, reviewStatus string, limit int) ([]domain.ProductFreshnessReport, error) {
+	return r.listQueue(ctx, bson.M{"reviewStatus": reviewStatus}, limit)
+}
+
+func (r *ProductFreshnessReportRepository) ListByChainAnchorStatus(ctx context.Context, status string, limit int) ([]domain.ProductFreshnessReport, error) {
+	return r.listQueue(ctx, bson.M{"chainAnchorStatus": status}, limit)
+}
+
+// listQueue returns oldest-first: a queue that served the newest report first
+// would leave the oldest one waiting forever whenever submissions outpace the
+// worker.
+func (r *ProductFreshnessReportRepository) listQueue(ctx context.Context, query bson.M, limit int) ([]domain.ProductFreshnessReport, error) {
+	items, err := listDocuments[domain.ProductFreshnessReport](ctx, r.collection, query)
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].CreatedAt.Before(items[j].CreatedAt) })
+	if limit > 0 && len(items) > limit {
+		items = items[:limit]
+	}
+	return items, nil
+}
+
 func (r *ProductFreshnessReportRepository) listSorted(ctx context.Context, filter bson.M) ([]domain.ProductFreshnessReport, error) {
 	items, err := listDocuments[domain.ProductFreshnessReport](ctx, r.collection, filter)
 	if err != nil {

@@ -13,6 +13,7 @@ import (
 	"vngrocery/internal/domain"
 	"vngrocery/internal/repository"
 	"vngrocery/internal/service/audit"
+	visionservice "vngrocery/internal/service/vision"
 	shopsvc "vngrocery/internal/service/shop"
 	"vngrocery/internal/textsearch"
 )
@@ -30,9 +31,10 @@ const (
 	ProductStatusPublished        = "published"
 	ProductStatusArchived         = "archived"
 	ProductStatusDeleted          = "deleted"
-	// FreshnessReviewSelfReported marks a score the buyer gave the produce
-	// themselves. It is the only value today; AI review adds its own rather
-	// than overwriting what this one means.
+	// FreshnessReviewSelfReported is the legacy value, kept for rows written
+	// before the review queue existed. Nothing sets it any more: a new report
+	// starts at domain.FreshnessReviewPending and the queue decides from there.
+	// Readers must treat it as unverified, the same as pending.
 	FreshnessReviewSelfReported = "self_reported"
 
 	FreshnessReportStatusActive   = "active"
@@ -139,6 +141,11 @@ type FreshnessReportInput struct {
 	Comment        string
 	ImageHash      string
 	ImageCID       string
+
+	// ScoreSource is how the reporter arrived at Score: by hand, or from a model
+	// on their own device. Recorded rather than trusted - the server re-scores
+	// either way - so a reader can see which claims were machine-assisted.
+	ScoreSource string
 }
 
 type ModerateFreshnessReportInput struct {
@@ -184,7 +191,14 @@ type Service struct {
 
 	// Set through SetSettings; nil falls back to the default limits.
 	settings SettingsReader
-	now      func() time.Time
+
+	// Set through SetFreshnessReviewDeps. All three nil means the review queue
+	// is off and reports stay pending rather than being marked verified.
+	images   ImageFetcher
+	scorer   visionservice.ImageScorer
+	anchorer FreshnessAnchorer
+
+	now func() time.Time
 }
 
 func NewService(products repository.ProductRepository, reports repository.ProductFreshnessReportRepository, shops repository.ShopRepository, users repository.UserRepository, auditLogger AuditLogger) *Service {
@@ -561,7 +575,8 @@ func (s *Service) CreateFreshnessReport(ctx context.Context, input FreshnessRepo
 		ShopID:         product.ShopID,
 		ReporterUserID: strings.TrimSpace(input.ReporterUserID),
 		Status:         FreshnessReportStatusActive,
-		ReviewStatus:   FreshnessReviewSelfReported,
+		ReviewStatus:   domain.FreshnessReviewPending,
+		ScoreSource:    normalizeScoreSource(input.ScoreSource),
 		Version:        1,
 		Score:          input.Score,
 		Category:       strings.TrimSpace(input.Category),
@@ -871,6 +886,15 @@ func (s *Service) ensureFreshnessReportQuota(ctx context.Context, reporterUserID
 		return domain.RateLimitedError{RetryAfter: wait}
 	}
 	return nil
+}
+
+// normalizeScoreSource defaults to manual: an unrecognised value would end up
+// claiming a device score the report cannot support.
+func normalizeScoreSource(source string) string {
+	if strings.EqualFold(strings.TrimSpace(source), domain.FreshnessScoreSourceDevice) {
+		return domain.FreshnessScoreSourceDevice
+	}
+	return domain.FreshnessScoreSourceManual
 }
 
 func normalizeCurrency(currency string) string {

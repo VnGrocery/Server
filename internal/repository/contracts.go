@@ -63,6 +63,11 @@ type ProductFreshnessReportRepository interface {
 	ListByProductID(ctx context.Context, productID string) ([]domain.ProductFreshnessReport, error)
 	ListByReporterUserID(ctx context.Context, reporterUserID string) ([]domain.ProductFreshnessReport, error)
 	List(ctx context.Context, filter ProductFreshnessReportListFilter) ([]domain.ProductFreshnessReport, error)
+
+	// Queue reads for the two background workers: one drains reports waiting to
+	// be re-scored, the other drains verified reports waiting for an anchor.
+	ListByReviewStatus(ctx context.Context, reviewStatus string, limit int) ([]domain.ProductFreshnessReport, error)
+	ListByChainAnchorStatus(ctx context.Context, status string, limit int) ([]domain.ProductFreshnessReport, error)
 }
 
 // SettingsRepository stores the single runtime settings document.

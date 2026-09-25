@@ -62,6 +62,7 @@ type Service struct {
 	pledges     repository.PledgeRepository
 	shops       repository.ShopRepository
 	engagements repository.EngagementRepository
+	reports     repository.ProductFreshnessReportRepository
 	chain       ChainClient
 	audit       AuditLogger
 	notifier    Notifier

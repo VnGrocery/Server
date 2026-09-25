@@ -769,6 +769,10 @@ func (productHandlerStub) Moderate(ctx context.Context, input productservice.Mod
 	}, nil
 }
 
+func (productHandlerStub) ListCertifications(context.Context, string, string) ([]productservice.CertificationView, error) {
+	return nil, nil
+}
+
 func (productHandlerStub) ReviewCertification(ctx context.Context, input productservice.ReviewCertificationInput) (domain.Product, error) {
 	return domain.Product{
 		ProductID: input.ProductID,

@@ -168,6 +168,7 @@ func New(deps Dependencies) *gin.Engine {
 		v1.POST("/admin/shops/:shopId/pledges/:pledgeId/reanchor", deps.AuthMiddleware.Handle(), deps.AdminMiddleware.Handle(), deps.ShopHandler.ReanchorPledgeIntegrity)
 		v1.POST("/admin/shops/:shopId/pledges/:pledgeId/revoke", deps.AuthMiddleware.Handle(), deps.AdminMiddleware.Handle(), deps.ShopHandler.RevokePledgeIntegrity)
 		v1.PATCH("/admin/products/:productId/moderation", deps.AuthMiddleware.Handle(), deps.AdminMiddleware.Handle(), deps.ProductHandler.Moderate)
+		v1.GET("/admin/certifications", deps.AuthMiddleware.Handle(), deps.AdminMiddleware.Handle(), deps.ProductHandler.ListCertifications)
 		v1.PATCH("/admin/products/:productId/certifications/:certId", deps.AuthMiddleware.Handle(), deps.AdminMiddleware.Handle(), deps.ProductHandler.ReviewCertification)
 		v1.PATCH("/admin/product-freshness-reports/:reportId/moderation", deps.AuthMiddleware.Handle(), deps.AdminMiddleware.Handle(), deps.ProductHandler.ModerateFreshnessReport)
 		v1.PATCH("/admin/buyer-checks/:checkId/moderation", deps.AuthMiddleware.Handle(), deps.AdminMiddleware.Handle(), deps.BuyerHandler.Moderate)

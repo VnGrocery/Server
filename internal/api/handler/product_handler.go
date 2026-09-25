@@ -22,6 +22,7 @@ type ProductService interface {
 	Delete(ctx context.Context, input productsvc.DeleteInput) (domain.Product, error)
 	Moderate(ctx context.Context, input productsvc.ModerateInput) (domain.Product, error)
 	ReviewCertification(ctx context.Context, input productsvc.ReviewCertificationInput) (domain.Product, error)
+	ListCertifications(ctx context.Context, moderatorUserID, status string) ([]productsvc.CertificationView, error)
 	BulkUpsert(ctx context.Context, input productsvc.BulkUpsertInput) ([]domain.Product, error)
 	GetByID(ctx context.Context, shopID, productID string) (domain.Product, error)
 	List(ctx context.Context, input productsvc.ListInput) ([]domain.Product, error)
@@ -201,6 +202,39 @@ func (h *ProductHandler) ReviewCertification(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, toProductResponse(product))
+}
+
+// ListCertifications serves the admin review queue.
+func (h *ProductHandler) ListCertifications(c *gin.Context) {
+	principal, ok := middleware.GetPrincipal(c)
+	if !ok {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "authenticated principal was not found in request context"})
+		return
+	}
+
+	views, err := h.products.ListCertifications(c.Request.Context(), principal.UserID, c.Query("status"))
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+
+	now := time.Now().UTC()
+	response := dto.CertificationQueueResponse{Items: make([]dto.CertificationQueueItem, 0, len(views))}
+	for _, view := range views {
+		certification := toCertificationResponse([]domain.Certification{view.Certification}, now)[0]
+		response.Items = append(response.Items, dto.CertificationQueueItem{
+			Certification:  certification,
+			ProductID:      view.ProductID,
+			ProductName:    view.ProductName,
+			ProductVersion: view.ProductVersion,
+			ProductStatus:  view.ProductStatus,
+			ShopID:         view.ShopID,
+			ShopName:       view.ShopName,
+			OwnerUserID:    view.OwnerUserID,
+			UpdatedAt:      view.ProductUpdated,
+		})
+	}
+	c.JSON(http.StatusOK, response)
 }
 
 // toDomainCertifications drops the review fields the client sent. They are

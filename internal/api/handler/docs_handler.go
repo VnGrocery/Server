@@ -914,6 +914,8 @@ func buildSchemas() gin.H {
 	schemas["NotificationResponse"] = gin.H{"type": "object", "properties": gin.H{"notificationId": gin.H{"type": "string"}, "kind": gin.H{"type": "string"}, "title": gin.H{"type": "string"}, "body": gin.H{"type": "string"}, "resourceType": gin.H{"type": "string"}, "resourceId": gin.H{"type": "string"}, "read": gin.H{"type": "boolean"}, "readAt": gin.H{"type": "string", "format": "date-time"}, "createdAt": gin.H{"type": "string", "format": "date-time"}}}
 	schemas["NotificationListResponse"] = gin.H{"type": "object", "properties": gin.H{"items": gin.H{"type": "array", "items": gin.H{"$ref": "#/components/schemas/NotificationResponse"}}, "unread": gin.H{"type": "integer"}}}
 	schemas["MarkNotificationsReadResponse"] = gin.H{"type": "object", "properties": gin.H{"marked": gin.H{"type": "integer"}, "unread": gin.H{"type": "integer"}}}
+	schemas["CertificationQueueItem"] = gin.H{"type": "object", "properties": gin.H{"certId": gin.H{"type": "string"}, "kind": gin.H{"type": "string"}, "name": gin.H{"type": "string"}, "issuer": gin.H{"type": "string"}, "certificateNo": gin.H{"type": "string"}, "ocopStars": gin.H{"type": "integer"}, "issuedAt": gin.H{"type": "string", "format": "date-time"}, "expiresAt": gin.H{"type": "string", "format": "date-time"}, "documentCid": gin.H{"type": "string"}, "status": gin.H{"type": "string"}, "reviewNote": gin.H{"type": "string"}, "reviewedByUserId": gin.H{"type": "string"}, "reviewedAt": gin.H{"type": "string", "format": "date-time"}, "expired": gin.H{"type": "boolean"}, "productId": gin.H{"type": "string"}, "productName": gin.H{"type": "string"}, "productVersion": gin.H{"type": "integer"}, "productStatus": gin.H{"type": "string"}, "shopId": gin.H{"type": "string"}, "shopName": gin.H{"type": "string"}, "ownerUserId": gin.H{"type": "string"}, "updatedAt": gin.H{"type": "string", "format": "date-time"}}}
+	schemas["CertificationQueueResponse"] = gin.H{"type": "object", "properties": gin.H{"items": gin.H{"type": "array", "items": gin.H{"$ref": "#/components/schemas/CertificationQueueItem"}}}}
 
 	return schemas
 }
@@ -1595,6 +1597,7 @@ func buildPaths() gin.H {
 	paths["/v1/me/notifications"] = gin.H{"get": gin.H{"summary": "List the authenticated user's notifications", "security": []gin.H{{"bearerAuth": []string{}}}, "parameters": []gin.H{queryParam("limit", "integer")}, "responses": mergeResponses(success(http.StatusOK, "NotificationListResponse"), errorResponse)}}
 	paths["/v1/me/notifications/read-all"] = gin.H{"post": gin.H{"summary": "Mark every notification read", "security": []gin.H{{"bearerAuth": []string{}}}, "responses": mergeResponses(success(http.StatusOK, "MarkNotificationsReadResponse"), errorResponse)}}
 	paths["/v1/me/notifications/{notificationId}/read"] = gin.H{"post": gin.H{"summary": "Mark one notification read", "security": []gin.H{{"bearerAuth": []string{}}}, "parameters": []gin.H{pathParam("notificationId")}, "responses": mergeResponses(success(http.StatusOK, "NotificationResponse"), errorResponse)}}
+	paths["/v1/admin/certifications"] = gin.H{"get": gin.H{"summary": "List claimed certifications for review", "security": []gin.H{{"bearerAuth": []string{}}}, "parameters": []gin.H{queryParam("status", "string")}, "responses": mergeResponses(success(http.StatusOK, "CertificationQueueResponse"), errorResponse)}}
 
 	annotatePathDocs(paths)
 	return paths
@@ -1873,6 +1876,12 @@ func annotatePathDocs(paths gin.H) {
 			"post": {
 				summary:     "Seller cấp lại token bó hàng | Re-issue bundle token",
 				description: "Cấp lại bundle token đã ký cho pledge đang tồn tại khi token cũ hết hạn hoặc buyer cần quét lại.\n\nOnly owner of the shop can issue token for its pledge.",
+			},
+		},
+		"/v1/admin/certifications": {
+			"get": {
+				summary:     "Hàng đợi duyệt chứng nhận | Certification review queue",
+				description: "Tập hợp mọi nhãn chứng nhận (OCOP, VietGAP, GlobalGAP, hữu cơ, HACCP) người bán đã khai, kèm tên sản phẩm và cửa hàng để người duyệt không phải mở thêm màn hình.\n\nstatus lọc theo pending_review | verified | rejected; để trống là lấy tất cả. Hàng đợi xếp theo sản phẩm sửa sớm nhất trước, để người nộp đầu tiên không phải chờ lâu nhất.",
 			},
 		},
 		"/v1/me/notifications": {

@@ -3,12 +3,14 @@ package product
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
 	"vngrocery/internal/domain"
+	"vngrocery/internal/repository"
 	"vngrocery/internal/service/audit"
 	notificationsvc "vngrocery/internal/service/notification"
 )
@@ -270,4 +272,97 @@ func validateCertStatus(status string) (string, error) {
 		return "", fmt.Errorf("%w: status must be one of %s, %s, %s", ErrInvalidProduct,
 			domain.CertStatusPending, domain.CertStatusVerified, domain.CertStatusRejected)
 	}
+}
+
+// CertificationView is one claimed label with enough of its product and shop
+// around it for a reviewer to judge it without opening three more screens.
+type CertificationView struct {
+	domain.Certification
+
+	ProductID       string
+	ProductName     string
+	ProductVersion  int
+	ShopID          string
+	ShopName        string
+	OwnerUserID     string
+	ProductStatus   string
+	ProductUpdated  time.Time
+	CertificateHint string
+}
+
+// ListCertifications gathers claimed labels across every shop for the review
+// queue. An empty status means all of them.
+//
+// ponytail: reads the whole product collection and filters in Go, the same way
+// the admin dashboard counts. The catalogue is small enough that a dedicated
+// index would be premature; move to an aggregation if it stops being.
+func (s *Service) ListCertifications(ctx context.Context, moderatorUserID, status string) ([]CertificationView, error) {
+	if s.products == nil || s.users == nil {
+		return nil, fmt.Errorf("certification review dependencies are not configured")
+	}
+	if err := s.ensureAdmin(ctx, moderatorUserID); err != nil {
+		return nil, err
+	}
+	status = strings.ToLower(strings.TrimSpace(status))
+	if status != "" {
+		if _, err := validateCertStatus(status); err != nil {
+			return nil, err
+		}
+	}
+
+	products, err := s.products.List(ctx, repository.ProductListFilter{})
+	if err != nil {
+		return nil, err
+	}
+
+	shopNames := map[string]string{}
+	views := make([]CertificationView, 0)
+	for _, product := range products {
+		if product.Status == ProductStatusDeleted {
+			continue
+		}
+		for _, cert := range product.Certifications {
+			if status != "" && cert.Status != status {
+				continue
+			}
+			views = append(views, CertificationView{
+				Certification:  cert,
+				ProductID:      product.ProductID,
+				ProductName:    product.Name,
+				ProductVersion: product.Version,
+				ShopID:         product.ShopID,
+				ShopName:       s.shopName(ctx, shopNames, product.ShopID),
+				OwnerUserID:    product.OwnerUserID,
+				ProductStatus:  product.Status,
+				ProductUpdated: product.UpdatedAt,
+			})
+		}
+	}
+
+	// Oldest claim first: a queue that shows the newest submission on top
+	// leaves the first seller who applied waiting the longest.
+	sort.Slice(views, func(i, j int) bool {
+		left, right := views[i], views[j]
+		if !left.ProductUpdated.Equal(right.ProductUpdated) {
+			return left.ProductUpdated.Before(right.ProductUpdated)
+		}
+		return left.CertID < right.CertID
+	})
+	return views, nil
+}
+
+// shopName resolves a shop's display name once per queue, caching it because
+// one shop usually owns several of the claims in the list.
+func (s *Service) shopName(ctx context.Context, cache map[string]string, shopID string) string {
+	if name, ok := cache[shopID]; ok {
+		return name
+	}
+	name := ""
+	if s.shops != nil {
+		if shop, err := s.shops.GetByID(ctx, shopID); err == nil {
+			name = shop.Name
+		}
+	}
+	cache[shopID] = name
+	return name
 }

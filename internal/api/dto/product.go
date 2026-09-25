@@ -185,3 +185,21 @@ type ProductFreshnessReportListResponse struct {
 	Items      []ProductFreshnessReportResponse `json:"items"`
 	Pagination PaginationResponse               `json:"pagination"`
 }
+
+// CertificationQueueItem is one claimed label plus the product and shop it
+// belongs to, so the review screen does not have to fetch either.
+type CertificationQueueItem struct {
+	Certification
+	ProductID      string    `json:"productId"`
+	ProductName    string    `json:"productName"`
+	ProductVersion int       `json:"productVersion"`
+	ProductStatus  string    `json:"productStatus"`
+	ShopID         string    `json:"shopId"`
+	ShopName       string    `json:"shopName,omitempty"`
+	OwnerUserID    string    `json:"ownerUserId"`
+	UpdatedAt      time.Time `json:"updatedAt"`
+}
+
+type CertificationQueueResponse struct {
+	Items []CertificationQueueItem `json:"items"`
+}

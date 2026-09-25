@@ -57,6 +57,12 @@ func (s productServiceAdapter) Market(ctx context.Context, product domain.Produc
 	return s.market(ctx, product, windowDays)
 }
 
+// ListCertifications is only here to satisfy ProductService; the review queue
+// has its own coverage in the service package.
+func (s productServiceAdapter) ListCertifications(_ context.Context, _, _ string) ([]productsvc.CertificationView, error) {
+	return nil, nil
+}
+
 func (s productServiceAdapter) BulkUpsert(ctx context.Context, input productsvc.BulkUpsertInput) ([]domain.Product, error) {
 	return s.bulkUpsert(ctx, input)
 }

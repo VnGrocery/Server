@@ -15,6 +15,20 @@ const (
 	DefaultFreshnessReportPerHour = 10
 	DefaultBuyerCheckPerHour      = 10
 	DefaultRateLimitWindowMinutes = 60
+
+	// DefaultScoreToleranceAI is how far apart the reporter's score and the
+	// server's re-score may be, on the 0-10 scale, before the report is
+	// disputed. Two points is wide enough that honest disagreement over a
+	// borderline bunch of greens does not get anyone rejected, and narrow
+	// enough that calling wilted produce a 9 does.
+	DefaultScoreToleranceAI = 2.0
+
+	// DefaultReviewBatchSize is how many pending reports one worker tick takes.
+	DefaultReviewBatchSize = 25
+
+	// DefaultReviewMaxRetry is how many times scoring may error on one report
+	// before it is parked as failed instead of being retried forever.
+	DefaultReviewMaxRetry = 3
 )
 
 // RuntimeSettings holds operational limits that can be changed without a
@@ -35,6 +49,18 @@ type RuntimeSettings struct {
 	// The window both limits are counted over.
 	RateLimitWindowMinutes int `firestore:"rateLimitWindowMinutes"`
 
+	// ScoreToleranceAI is the allowed gap, on the 0-10 scale, between the score
+	// a reporter submitted and the one the server produced for the same image.
+	// A knob rather than a constant because the right value depends on how well
+	// the scoring provider actually performs on Vietnamese produce, which is
+	// something only running it reveals.
+	ScoreToleranceAI float64 `firestore:"scoreToleranceAi"`
+
+	// How the review queue is drained. Batch size trades latency against load;
+	// max retry stops a permanently unreadable image from being scored forever.
+	ReviewBatchSize int `firestore:"reviewBatchSize"`
+	ReviewMaxRetry  int `firestore:"reviewMaxRetry"`
+
 	// Counts from 1 on the first save. The event log refuses a resourceVersion
 	// of 0, and without it a settings change was being written unsigned.
 	Version int `firestore:"version"`
@@ -52,6 +78,9 @@ func DefaultRuntimeSettings() RuntimeSettings {
 		FreshnessReportPerHour: DefaultFreshnessReportPerHour,
 		BuyerCheckPerHour:      DefaultBuyerCheckPerHour,
 		RateLimitWindowMinutes: DefaultRateLimitWindowMinutes,
+		ScoreToleranceAI:       DefaultScoreToleranceAI,
+		ReviewBatchSize:        DefaultReviewBatchSize,
+		ReviewMaxRetry:         DefaultReviewMaxRetry,
 	}
 }
 
@@ -71,6 +100,18 @@ func (s RuntimeSettings) Normalized() RuntimeSettings {
 	}
 	if s.RateLimitWindowMinutes <= 0 {
 		s.RateLimitWindowMinutes = defaults.RateLimitWindowMinutes
+	}
+	// A tolerance above the scale would verify every report no matter how far
+	// off, which is worse than having no check at all: it would stamp
+	// "đã đối chứng" on numbers nothing agreed with.
+	if s.ScoreToleranceAI <= 0 || s.ScoreToleranceAI > 10 {
+		s.ScoreToleranceAI = defaults.ScoreToleranceAI
+	}
+	if s.ReviewBatchSize <= 0 {
+		s.ReviewBatchSize = defaults.ReviewBatchSize
+	}
+	if s.ReviewMaxRetry <= 0 {
+		s.ReviewMaxRetry = defaults.ReviewMaxRetry
 	}
 	return s
 }

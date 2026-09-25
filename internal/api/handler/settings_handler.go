@@ -27,20 +27,26 @@ func NewSettingsHandler(settings SettingsService) *SettingsHandler {
 }
 
 type settingsResponse struct {
-	FreshnessReportPerHour int    `json:"freshnessReportPerHour"`
-	BuyerCheckPerHour      int    `json:"buyerCheckPerHour"`
-	RateLimitWindowMinutes int    `json:"rateLimitWindowMinutes"`
-	Version                int    `json:"version"`
-	UpdatedByUserID        string `json:"updatedByUserId,omitempty"`
+	FreshnessReportPerHour int     `json:"freshnessReportPerHour"`
+	BuyerCheckPerHour      int     `json:"buyerCheckPerHour"`
+	RateLimitWindowMinutes int     `json:"rateLimitWindowMinutes"`
+	ScoreToleranceAI       float64 `json:"scoreToleranceAi"`
+	ReviewBatchSize        int     `json:"reviewBatchSize"`
+	ReviewMaxRetry         int     `json:"reviewMaxRetry"`
+	Version                int     `json:"version"`
+	UpdatedByUserID        string  `json:"updatedByUserId,omitempty"`
 	// A pointer because omitempty does not drop a zero time.Time, and a
 	// never-edited settings document would report being saved in year 0001.
 	UpdatedAt *time.Time `json:"updatedAt,omitempty"`
 }
 
 type updateSettingsRequest struct {
-	FreshnessReportPerHour int `json:"freshnessReportPerHour"`
-	BuyerCheckPerHour      int `json:"buyerCheckPerHour"`
-	RateLimitWindowMinutes int `json:"rateLimitWindowMinutes"`
+	FreshnessReportPerHour int     `json:"freshnessReportPerHour"`
+	BuyerCheckPerHour      int     `json:"buyerCheckPerHour"`
+	RateLimitWindowMinutes int     `json:"rateLimitWindowMinutes"`
+	ScoreToleranceAI       float64 `json:"scoreToleranceAi"`
+	ReviewBatchSize        int     `json:"reviewBatchSize"`
+	ReviewMaxRetry         int     `json:"reviewMaxRetry"`
 }
 
 func (h *SettingsHandler) Get(c *gin.Context) {
@@ -70,6 +76,9 @@ func (h *SettingsHandler) Update(c *gin.Context) {
 		FreshnessReportPerHour: request.FreshnessReportPerHour,
 		BuyerCheckPerHour:      request.BuyerCheckPerHour,
 		RateLimitWindowMinutes: request.RateLimitWindowMinutes,
+		ScoreToleranceAI:       request.ScoreToleranceAI,
+		ReviewBatchSize:        request.ReviewBatchSize,
+		ReviewMaxRetry:         request.ReviewMaxRetry,
 	})
 	if err != nil {
 		status := http.StatusInternalServerError
@@ -87,6 +96,9 @@ func toSettingsResponse(settings domain.RuntimeSettings) settingsResponse {
 		FreshnessReportPerHour: settings.FreshnessReportPerHour,
 		BuyerCheckPerHour:      settings.BuyerCheckPerHour,
 		RateLimitWindowMinutes: settings.RateLimitWindowMinutes,
+		ScoreToleranceAI:       settings.ScoreToleranceAI,
+		ReviewBatchSize:        settings.ReviewBatchSize,
+		ReviewMaxRetry:         settings.ReviewMaxRetry,
 		Version:                settings.Version,
 		UpdatedByUserID:        settings.UpdatedByUserID,
 	}

@@ -40,6 +40,9 @@ type UpdateInput struct {
 	FreshnessReportPerHour int
 	BuyerCheckPerHour      int
 	RateLimitWindowMinutes int
+	ScoreToleranceAI       float64
+	ReviewBatchSize        int
+	ReviewMaxRetry         int
 }
 
 // Update replaces the settings document and records who changed what.
@@ -52,14 +55,36 @@ func (s *Service) Update(ctx context.Context, input UpdateInput) (domain.Runtime
 	if actor == "" {
 		return domain.RuntimeSettings{}, fmt.Errorf("%w: actorUserId is required", ErrInvalidSettings)
 	}
+	// Fields added after the first release fall back to their defaults when a
+	// client omits them, instead of failing the whole update: an admin bundle
+	// built before they existed must still be able to save the limits it does
+	// know about, and 0 there means "not sent" rather than "unlimited".
+	defaults := domain.DefaultRuntimeSettings()
+	if input.ScoreToleranceAI == 0 {
+		input.ScoreToleranceAI = defaults.ScoreToleranceAI
+	}
+	if input.ReviewBatchSize == 0 {
+		input.ReviewBatchSize = defaults.ReviewBatchSize
+	}
+	if input.ReviewMaxRetry == 0 {
+		input.ReviewMaxRetry = defaults.ReviewMaxRetry
+	}
 	for label, value := range map[string]int{
 		"freshnessReportPerHour": input.FreshnessReportPerHour,
 		"buyerCheckPerHour":      input.BuyerCheckPerHour,
 		"rateLimitWindowMinutes": input.RateLimitWindowMinutes,
+		"reviewBatchSize":        input.ReviewBatchSize,
+		"reviewMaxRetry":         input.ReviewMaxRetry,
 	} {
 		if value <= 0 {
 			return domain.RuntimeSettings{}, fmt.Errorf("%w: %s must be greater than 0", ErrInvalidSettings, label)
 		}
+	}
+	// Rejected rather than clamped: a tolerance of 10 on a 0-10 scale would
+	// verify every report regardless of what the server scored, and silently
+	// accepting it would stamp "checked" on numbers nothing agreed with.
+	if input.ScoreToleranceAI <= 0 || input.ScoreToleranceAI > 10 {
+		return domain.RuntimeSettings{}, fmt.Errorf("%w: scoreToleranceAi must be greater than 0 and at most 10", ErrInvalidSettings)
 	}
 
 	before, err := s.repo.Get(ctx)
@@ -72,6 +97,9 @@ func (s *Service) Update(ctx context.Context, input UpdateInput) (domain.Runtime
 		FreshnessReportPerHour: input.FreshnessReportPerHour,
 		BuyerCheckPerHour:      input.BuyerCheckPerHour,
 		RateLimitWindowMinutes: input.RateLimitWindowMinutes,
+		ScoreToleranceAI:       input.ScoreToleranceAI,
+		ReviewBatchSize:        input.ReviewBatchSize,
+		ReviewMaxRetry:         input.ReviewMaxRetry,
 		Version:                before.Version + 1,
 		UpdatedByUserID:        actor,
 		UpdatedAt:              s.now().UTC(),

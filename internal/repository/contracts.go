@@ -157,6 +157,10 @@ type VoucherRepository interface {
 	// the same moment. An unrationed voucher (totalQuantity 0) always
 	// succeeds and still counts the claim.
 	ClaimSlot(ctx context.Context, voucherID string) (bool, error)
+
+	// ListAll spans every shop and both active and retired offers. The admin
+	// dashboard counts what was created, not only what is still on sale.
+	ListAll(ctx context.Context) ([]domain.Voucher, error)
 }
 
 type UserVoucherRepository interface {
@@ -164,6 +168,10 @@ type UserVoucherRepository interface {
 	GetByID(ctx context.Context, userVoucherID string) (domain.UserVoucher, error)
 	GetByUserAndVoucher(ctx context.Context, userID, voucherID string) (domain.UserVoucher, error)
 	ListByUserID(ctx context.Context, userID string) ([]domain.UserVoucher, error)
+
+	// ListRedeemed returns the claims a buyer marked used, across all users.
+	// These are the only events in the system that have a value in dong.
+	ListRedeemed(ctx context.Context) ([]domain.UserVoucher, error)
 }
 
 type AuthUserRepository interface {

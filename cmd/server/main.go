@@ -19,6 +19,7 @@ import (
 	"vngrocery/internal/repository"
 	cacherepo "vngrocery/internal/repository/cache"
 	mongorepo "vngrocery/internal/repository/mongo"
+	adminstatsservice "vngrocery/internal/service/adminstats"
 	auditservice "vngrocery/internal/service/audit"
 	authservice "vngrocery/internal/service/auth"
 	bundletokenservice "vngrocery/internal/service/bundletoken"
@@ -290,6 +291,16 @@ func main() {
 	authHandler := handler.NewAuthHandler(accountService)
 	adminUserHandler := handler.NewAdminUserHandler(userAdminService)
 	settingsHandler := handler.NewSettingsHandler(settingsService)
+	adminStatsHandler := handler.NewAdminStatsHandler(adminstatsservice.NewService(
+		userRepository,
+		shopRepository,
+		productRepository,
+		productFreshnessReportRepository,
+		buyerCheckRepository,
+		productCommentRepository,
+		voucherRepository,
+		userVoucherRepository,
+	))
 	eventLogHandler := handler.NewEventLogHandler(auditQueryService)
 	productHandler := handler.NewProductHandler(productManager)
 	sellerHandler := handler.NewSellerHandler(visionScorer, sellerCommitService)
@@ -338,6 +349,7 @@ func main() {
 		AuthHandler:               authHandler,
 		AdminUserHandler:          adminUserHandler,
 		SettingsHandler:           settingsHandler,
+		AdminStatsHandler:         adminStatsHandler,
 		EventLogHandler:           eventLogHandler,
 		MediaHandler:              mediaHandler,
 		ProductHandler:            productHandler,

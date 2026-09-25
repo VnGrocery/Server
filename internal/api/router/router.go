@@ -17,6 +17,7 @@ type Dependencies struct {
 	AuthHandler               *handler.AuthHandler
 	AdminUserHandler          *handler.AdminUserHandler
 	SettingsHandler           *handler.SettingsHandler
+	AdminStatsHandler         *handler.AdminStatsHandler
 	EventLogHandler           *handler.EventLogHandler
 	MediaHandler              *handler.MediaHandler
 	ProductHandler            *handler.ProductHandler
@@ -164,6 +165,7 @@ func New(deps Dependencies) *gin.Engine {
 		v1.PATCH("/admin/buyer-checks/:checkId/moderation", deps.AuthMiddleware.Handle(), deps.AdminMiddleware.Handle(), deps.BuyerHandler.Moderate)
 		v1.GET("/admin/buyer-checks", deps.AuthMiddleware.Handle(), deps.AdminMiddleware.Handle(), deps.BuyerHandler.ListAdmin)
 		v1.GET("/admin/product-freshness-reports", deps.AuthMiddleware.Handle(), deps.AdminMiddleware.Handle(), deps.ProductHandler.ListFreshnessReportsAdmin)
+		v1.GET("/admin/stats", deps.AuthMiddleware.Handle(), deps.AdminMiddleware.Handle(), deps.AdminStatsHandler.Get)
 		v1.GET("/admin/settings", deps.AuthMiddleware.Handle(), deps.AdminMiddleware.Handle(), deps.SettingsHandler.Get)
 		v1.PUT("/admin/settings", deps.AuthMiddleware.Handle(), deps.AdminMiddleware.Handle(), deps.SettingsHandler.Update)
 		v1.GET("/admin/users", deps.AuthMiddleware.Handle(), deps.AdminMiddleware.Handle(), deps.AdminUserHandler.List)

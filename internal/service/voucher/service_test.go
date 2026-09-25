@@ -50,6 +50,17 @@ func (r *voucherRepoStub) ListActive(_ context.Context) ([]domain.Voucher, error
 	return result, nil
 }
 
+// ListAll is here for the admin dashboard's counts, which include retired
+// offers; this service never calls it.
+func (r *voucherRepoStub) ListAll(_ context.Context) ([]domain.Voucher, error) {
+	var result []domain.Voucher
+	for _, item := range r.items {
+		result = append(result, item)
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].Code < result[j].Code })
+	return result, nil
+}
+
 // Mirrors the atomic update in Mongo: an unrationed voucher always yields a
 // slot, a rationed one only while claims remain.
 //
@@ -90,6 +101,18 @@ func (r *walletRepoStub) ListByUserID(_ context.Context, userID string) ([]domai
 	var result []domain.UserVoucher
 	for _, item := range r.items {
 		if item.UserID == userID {
+			result = append(result, item)
+		}
+	}
+	return result, nil
+}
+
+// ListRedeemed matches on Used, the same field the Mongo query filters, so a
+// claim saved before usedAt existed still counts.
+func (r *walletRepoStub) ListRedeemed(_ context.Context) ([]domain.UserVoucher, error) {
+	var result []domain.UserVoucher
+	for _, item := range r.items {
+		if item.Used {
 			result = append(result, item)
 		}
 	}

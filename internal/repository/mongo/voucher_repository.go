@@ -53,6 +53,15 @@ func (r *VoucherRepository) ListActive(ctx context.Context) ([]domain.Voucher, e
 	return items, nil
 }
 
+func (r *VoucherRepository) ListAll(ctx context.Context) ([]domain.Voucher, error) {
+	items, err := listDocuments[domain.Voucher](ctx, r.collection, bson.M{})
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].CreatedAt.After(items[j].CreatedAt) })
+	return items, nil
+}
+
 // ClaimSlot takes one claim off a rationed voucher in a single update, so two
 // buyers reaching for the last one cannot both be told yes.
 //
@@ -102,6 +111,18 @@ func (r *UserVoucherRepository) GetByUserAndVoucher(ctx context.Context, userID,
 		return domain.UserVoucher{}, err
 	}
 	return items[0], nil
+}
+
+// ListRedeemed matches on used rather than on a non-null usedAt: rows written
+// before usedAt existed carry used=true and no timestamp, and skipping those
+// would undercount every redemption from before that field.
+func (r *UserVoucherRepository) ListRedeemed(ctx context.Context) ([]domain.UserVoucher, error) {
+	items, err := listDocuments[domain.UserVoucher](ctx, r.collection, bson.M{"used": true})
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].UpdatedAt.After(items[j].UpdatedAt) })
+	return items, nil
 }
 
 func (r *UserVoucherRepository) ListByUserID(ctx context.Context, userID string) ([]domain.UserVoucher, error) {

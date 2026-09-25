@@ -189,6 +189,49 @@ func buildSchemas() gin.H {
 				"updatedAt":   gin.H{"type": "string", "format": "date-time"},
 			},
 		},
+		"AdminStatsEntityStats": gin.H{
+			"type": "object",
+			"properties": gin.H{
+				"total": gin.H{"type": "integer"},
+				// The by* maps are keyed by the values the records actually carry,
+				// not by a fixed enum, so a status added later shows up without a
+				// spec change. A record with an empty value is grouped as "unknown".
+				"byStatus":       gin.H{"type": "object", "additionalProperties": gin.H{"type": "integer"}},
+				"byRole":         gin.H{"type": "object", "additionalProperties": gin.H{"type": "integer"}},
+				"byVerdict":      gin.H{"type": "object", "additionalProperties": gin.H{"type": "integer"}},
+				"byReviewStatus": gin.H{"type": "object", "additionalProperties": gin.H{"type": "integer"}},
+				"anchored":       gin.H{"type": "integer"},
+			},
+		},
+		"AdminStatsResponse": gin.H{
+			"type": "object",
+			"properties": gin.H{
+				"generatedAt":      gin.H{"type": "string", "format": "date-time"},
+				"users":            gin.H{"$ref": "#/components/schemas/AdminStatsEntityStats"},
+				"shops":            gin.H{"$ref": "#/components/schemas/AdminStatsEntityStats"},
+				"products":         gin.H{"$ref": "#/components/schemas/AdminStatsEntityStats"},
+				"freshnessReports": gin.H{"$ref": "#/components/schemas/AdminStatsEntityStats"},
+				"buyerChecks":      gin.H{"$ref": "#/components/schemas/AdminStatsEntityStats"},
+				"comments":         gin.H{"$ref": "#/components/schemas/AdminStatsEntityStats"},
+				"money": gin.H{
+					"type": "object",
+					"properties": gin.H{
+						"hasCheckout":          gin.H{"type": "boolean"},
+						"currency":             gin.H{"type": "string"},
+						"revenueNote":          gin.H{"type": "string"},
+						"vouchersTotal":        gin.H{"type": "integer"},
+						"vouchersActive":       gin.H{"type": "integer"},
+						"vouchersClaimed":      gin.H{"type": "integer"},
+						"redeemedTotal":        gin.H{"type": "integer"},
+						"redeemedFixedValue":   gin.H{"type": "integer"},
+						"redeemedPercentCount": gin.H{"type": "integer"},
+					},
+				},
+				// Names the sections whose read failed, so a dashboard can say a
+				// number is missing instead of showing a zero as if it were real.
+				"partial": gin.H{"type": "array", "items": gin.H{"type": "string"}},
+			},
+		},
 		"AdminUserListResponse": gin.H{
 			"type": "object",
 			"properties": gin.H{
@@ -1245,6 +1288,13 @@ func buildPaths() gin.H {
 				"responses":   mergeResponses(success(http.StatusOK, "ShopResponse"), errorResponse),
 			},
 		},
+		"/v1/admin/stats": gin.H{
+			"get": gin.H{
+				"summary":   "Admin system-wide statistics",
+				"security":  []gin.H{{"bearerAuth": []string{}}},
+				"responses": mergeResponses(success(http.StatusOK, "AdminStatsResponse"), errorResponse),
+			},
+		},
 		"/v1/admin/users": gin.H{
 			"get": gin.H{
 				"summary":  "Admin list users",
@@ -1592,6 +1642,12 @@ func annotatePathDocs(paths gin.H) {
 			"get": {
 				summary:     "Admin xem danh sách buyer check | Admin list buyer checks",
 				description: "Danh sách chung buyer check toàn hệ thống để lọc rủi ro và xử lý theo lô.\n\nSupports filtering by checkId, shop, product, buyer, verdict, status, and time range.",
+			},
+		},
+		"/v1/admin/stats": {
+			"get": {
+				summary:     "Admin thống kê toàn hệ thống | Admin system-wide statistics",
+				description: "Tổng số bản ghi của mọi bộ sưu tập, nhóm theo đúng các giá trị trạng thái đang có trong dữ liệu.\n\nThe money section covers voucher redemptions only: this system has no cart, order or payment, so hasCheckout is false and no revenue total is reported. Phần tiền chỉ gồm ưu đãi giảm số tiền cố định đã dùng; ưu đãi giảm theo phần trăm được đếm riêng vì không có giá trị đơn hàng để nhân.",
 			},
 		},
 		"/v1/admin/users": {

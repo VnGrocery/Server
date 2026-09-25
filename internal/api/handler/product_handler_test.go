@@ -23,6 +23,7 @@ type productServiceAdapter struct {
 	delete                    func(ctx context.Context, input productsvc.DeleteInput) (domain.Product, error)
 	moderate                  func(ctx context.Context, input productsvc.ModerateInput) (domain.Product, error)
 	reviewCertification       func(ctx context.Context, input productsvc.ReviewCertificationInput) (domain.Product, error)
+	market                    func(ctx context.Context, product domain.Product, windowDays int) (productsvc.MarketPrice, error)
 	bulkUpsert                func(ctx context.Context, input productsvc.BulkUpsertInput) ([]domain.Product, error)
 	getByID                   func(ctx context.Context, shopID, productID string) (domain.Product, error)
 	list                      func(ctx context.Context, input productsvc.ListInput) ([]domain.Product, error)
@@ -50,6 +51,10 @@ func (s productServiceAdapter) Moderate(ctx context.Context, input productsvc.Mo
 
 func (s productServiceAdapter) ReviewCertification(ctx context.Context, input productsvc.ReviewCertificationInput) (domain.Product, error) {
 	return s.reviewCertification(ctx, input)
+}
+
+func (s productServiceAdapter) Market(ctx context.Context, product domain.Product, windowDays int) (productsvc.MarketPrice, error) {
+	return s.market(ctx, product, windowDays)
 }
 
 func (s productServiceAdapter) BulkUpsert(ctx context.Context, input productsvc.BulkUpsertInput) ([]domain.Product, error) {

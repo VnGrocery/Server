@@ -1,10 +1,12 @@
 package product
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"vngrocery/internal/domain"
+	"vngrocery/internal/repository"
 )
 
 var marketNow = time.Date(2026, 8, 21, 12, 0, 0, 0, time.UTC)
@@ -152,4 +154,80 @@ func TestComparableNeedsMoreThanOneShop(t *testing.T) {
 	if !(MarketPrice{ShopCount: 2}).Comparable() {
 		t.Fatal("two shops is a comparison")
 	}
+}
+
+func TestMarketOffersFlagPricesAwayFromTheAverage(t *testing.T) {
+	now := time.Date(2026, 9, 26, 12, 0, 0, 0, time.UTC)
+	products := []domain.Product{
+		{ProductID: "p1", ShopID: "s1", Name: "Cà chua bi", Category: "rau", Price: 30000, Currency: "VND", Status: ProductStatusPublished},
+		{ProductID: "p2", ShopID: "s2", Name: "Cà chua bi", Category: "rau", Price: 31000, Currency: "VND", Status: ProductStatusPublished},
+		{ProductID: "p3", ShopID: "s3", Name: "Cà chua bi", Category: "rau", Price: 32000, Currency: "VND", Status: ProductStatusPublished},
+		{ProductID: "p4", ShopID: "s4", Name: "Cà chua bi", Category: "rau", Price: 33000, Currency: "VND", Status: ProductStatusPublished},
+		{ProductID: "p5", ShopID: "s5", Name: "Cà chua bi", Category: "rau", Price: 60000, Currency: "VND", Status: ProductStatusPublished},
+		// Same name, different category: never averaged in.
+		{ProductID: "p6", ShopID: "s6", Name: "Cà chua bi", Category: "hạt giống", Price: 5000, Currency: "VND", Status: ProductStatusPublished},
+		// Draft, so not on sale and not part of the market.
+		{ProductID: "p7", ShopID: "s7", Name: "Cà chua bi", Category: "rau", Price: 1000, Currency: "VND", Status: ProductStatusDraft},
+	}
+
+	service := NewService(&marketProductRepoStub{items: products}, nil, &marketShopRepoStub{
+		names: map[string]string{"s1": "Vườn Đà Lạt", "s5": "Cửa hàng Xanh"},
+	}, nil, nil)
+	service.now = func() time.Time { return now }
+
+	market, err := service.Market(context.Background(), products[0], 30)
+	if err != nil {
+		t.Fatalf("market: %v", err)
+	}
+	if market.ShopCount != 5 {
+		t.Fatalf("shopCount = %d, want the five published rau listings", market.ShopCount)
+	}
+	if len(market.Offers) != 5 {
+		t.Fatalf("offers = %d, want 5", len(market.Offers))
+	}
+	if market.Offers[0].Price != 30000 || market.Offers[4].Price != 60000 {
+		t.Fatalf("offers are not cheapest first: %+v", market.Offers)
+	}
+	if market.Offers[0].ShopName != "Vườn Đà Lạt" {
+		t.Fatalf("shopName = %q, want the name resolved", market.Offers[0].ShopName)
+	}
+
+	// Average is 37200; 60000 is 61.3% over it, past the 20% default, while
+	// the cheapest of the cluster is only 19.4% under and stays unflagged.
+	if !market.Offers[4].Flagged {
+		t.Errorf("the outlier at %v was not flagged", market.Offers[4].Price)
+	}
+	for _, offer := range market.Offers[:4] {
+		if offer.Flagged {
+			t.Errorf("an ordinary price was flagged: %+v", offer)
+		}
+	}
+	if market.AlertPercent != domain.DefaultPriceAlertPercent {
+		t.Errorf("alertPercent = %v, want the default echoed back", market.AlertPercent)
+	}
+}
+
+type marketProductRepoStub struct{ items []domain.Product }
+
+func (r *marketProductRepoStub) Save(context.Context, domain.Product) error { return nil }
+func (r *marketProductRepoStub) GetByID(_ context.Context, productID string) (domain.Product, error) {
+	for _, item := range r.items {
+		if item.ProductID == productID {
+			return item, nil
+		}
+	}
+	return domain.Product{}, nil
+}
+func (r *marketProductRepoStub) List(context.Context, repository.ProductListFilter) ([]domain.Product, error) {
+	return r.items, nil
+}
+
+type marketShopRepoStub struct{ names map[string]string }
+
+func (r *marketShopRepoStub) Save(context.Context, domain.Shop) error { return nil }
+func (r *marketShopRepoStub) GetByID(_ context.Context, shopID string) (domain.Shop, error) {
+	return domain.Shop{ShopID: shopID, Name: r.names[shopID]}, nil
+}
+func (r *marketShopRepoStub) List(context.Context, repository.ShopListFilter) ([]domain.Shop, error) {
+	return nil, nil
 }

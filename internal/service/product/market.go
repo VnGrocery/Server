@@ -2,6 +2,7 @@ package product
 
 import (
 	"context"
+	"math"
 	"sort"
 	"time"
 
@@ -30,6 +31,34 @@ type MarketPrice struct {
 	// History is the average price in effect over the window, one point per
 	// moment any of the shops changed a price.
 	History []PricePoint
+
+	// Offers is every shop's current price for the same produce, cheapest
+	// first, including this one. What makes the comparison usable to a buyer:
+	// an average without the list behind it cannot be checked.
+	Offers []MarketOffer
+
+	// AlertPercent is the deviation at which an offer was flagged, echoed so a
+	// client can say "hơn 20% so với trung bình" without hardcoding the number
+	// the admin actually set.
+	AlertPercent float64
+}
+
+// MarketOffer is one shop's price for the shared produce.
+type MarketOffer struct {
+	ShopID    string
+	ShopName  string
+	ProductID string
+	Price     float64
+	Currency  string
+	UpdatedAt time.Time
+
+	// DeviationPercent from the cross-shop average; negative is cheaper.
+	DeviationPercent float64
+
+	// Flagged is DeviationPercent past AlertPercent in either direction.
+	// Both directions on purpose: a price far under the market is as much a
+	// reason to look closer as one far over it.
+	Flagged bool
 }
 
 // Comparable reports whether there is anything to compare against. One shop
@@ -74,6 +103,8 @@ func (s *Service) Market(ctx context.Context, product domain.Product, windowDays
 
 	market := MarketPrice{CatalogKey: key, ShopCount: countShops(matches)}
 	market.CurrentAverage, market.CurrentLowest, market.CurrentHighest = spread(matches)
+	market.AlertPercent = s.runtimeSettings(ctx).PriceAlertPercent
+	market.Offers = s.offers(ctx, matches, market.CurrentAverage, market.AlertPercent)
 
 	if !market.Comparable() {
 		// Nothing to average against; the caller hides the comparison.
@@ -93,6 +124,52 @@ func (s *Service) Market(ctx context.Context, product domain.Product, windowDays
 
 	market.History = averageSeries(series, s.now(), windowDays)
 	return market, nil
+}
+
+// offers lists each shop's current price with its distance from the average.
+//
+// ponytail: one shop lookup per match, so this is N+1 queries. N is the number
+// of shops selling one kind of produce - single digits in practice - and a
+// missing shop name degrades to an empty string rather than failing the whole
+// comparison. Batch the reads if a catalogue key ever spans hundreds of shops.
+func (s *Service) offers(ctx context.Context, matches []domain.Product, average, alertPercent float64) []MarketOffer {
+	names := make(map[string]string, len(matches))
+	result := make([]MarketOffer, 0, len(matches))
+	for _, match := range matches {
+		name, known := names[match.ShopID]
+		if !known {
+			if s.shops != nil {
+				if shop, err := s.shops.GetByID(ctx, match.ShopID); err == nil {
+					name = shop.Name
+				}
+			}
+			names[match.ShopID] = name
+		}
+
+		offer := MarketOffer{
+			ShopID:    match.ShopID,
+			ShopName:  name,
+			ProductID: match.ProductID,
+			Price:     match.Price,
+			Currency:  match.Currency,
+			UpdatedAt: match.UpdatedAt,
+		}
+		if average > 0 {
+			offer.DeviationPercent = math.Round((match.Price-average)/average*1000) / 10
+			offer.Flagged = math.Abs(offer.DeviationPercent) > alertPercent
+		}
+		result = append(result, offer)
+	}
+
+	// Cheapest first, because that is the order a buyer reads this in. Shop id
+	// breaks ties so the list does not reshuffle between two identical prices.
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].Price != result[j].Price {
+			return result[i].Price < result[j].Price
+		}
+		return result[i].ShopID < result[j].ShopID
+	})
+	return result
 }
 
 // priceSeries rebuilds one product's price timeline from its recorded history,

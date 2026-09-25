@@ -33,6 +33,7 @@ type settingsResponse struct {
 	ScoreToleranceAI       float64 `json:"scoreToleranceAi"`
 	ReviewBatchSize        int     `json:"reviewBatchSize"`
 	ReviewMaxRetry         int     `json:"reviewMaxRetry"`
+	PriceAlertPercent      float64 `json:"priceAlertPercent"`
 	Version                int     `json:"version"`
 	UpdatedByUserID        string  `json:"updatedByUserId,omitempty"`
 	// A pointer because omitempty does not drop a zero time.Time, and a
@@ -47,6 +48,7 @@ type updateSettingsRequest struct {
 	ScoreToleranceAI       float64 `json:"scoreToleranceAi"`
 	ReviewBatchSize        int     `json:"reviewBatchSize"`
 	ReviewMaxRetry         int     `json:"reviewMaxRetry"`
+	PriceAlertPercent      float64 `json:"priceAlertPercent"`
 }
 
 func (h *SettingsHandler) Get(c *gin.Context) {
@@ -79,6 +81,7 @@ func (h *SettingsHandler) Update(c *gin.Context) {
 		ScoreToleranceAI:       request.ScoreToleranceAI,
 		ReviewBatchSize:        request.ReviewBatchSize,
 		ReviewMaxRetry:         request.ReviewMaxRetry,
+		PriceAlertPercent:      request.PriceAlertPercent,
 	})
 	if err != nil {
 		status := http.StatusInternalServerError
@@ -99,6 +102,7 @@ func toSettingsResponse(settings domain.RuntimeSettings) settingsResponse {
 		ScoreToleranceAI:       settings.ScoreToleranceAI,
 		ReviewBatchSize:        settings.ReviewBatchSize,
 		ReviewMaxRetry:         settings.ReviewMaxRetry,
+		PriceAlertPercent:      settings.PriceAlertPercent,
 		Version:                settings.Version,
 		UpdatedByUserID:        settings.UpdatedByUserID,
 	}

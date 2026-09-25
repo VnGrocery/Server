@@ -43,6 +43,7 @@ type UpdateInput struct {
 	ScoreToleranceAI       float64
 	ReviewBatchSize        int
 	ReviewMaxRetry         int
+	PriceAlertPercent      float64
 }
 
 // Update replaces the settings document and records who changed what.
@@ -69,6 +70,9 @@ func (s *Service) Update(ctx context.Context, input UpdateInput) (domain.Runtime
 	if input.ReviewMaxRetry == 0 {
 		input.ReviewMaxRetry = defaults.ReviewMaxRetry
 	}
+	if input.PriceAlertPercent == 0 {
+		input.PriceAlertPercent = defaults.PriceAlertPercent
+	}
 	for label, value := range map[string]int{
 		"freshnessReportPerHour": input.FreshnessReportPerHour,
 		"buyerCheckPerHour":      input.BuyerCheckPerHour,
@@ -86,6 +90,11 @@ func (s *Service) Update(ctx context.Context, input UpdateInput) (domain.Runtime
 	if input.ScoreToleranceAI <= 0 || input.ScoreToleranceAI > 10 {
 		return domain.RuntimeSettings{}, fmt.Errorf("%w: scoreToleranceAi must be greater than 0 and at most 10", ErrInvalidSettings)
 	}
+	// Over 100 the flag could never fire on a cheap price, since nothing can be
+	// more than 100 percent below an average.
+	if input.PriceAlertPercent <= 0 || input.PriceAlertPercent > 100 {
+		return domain.RuntimeSettings{}, fmt.Errorf("%w: priceAlertPercent must be greater than 0 and at most 100", ErrInvalidSettings)
+	}
 
 	before, err := s.repo.Get(ctx)
 	if err != nil {
@@ -100,6 +109,7 @@ func (s *Service) Update(ctx context.Context, input UpdateInput) (domain.Runtime
 		ScoreToleranceAI:       input.ScoreToleranceAI,
 		ReviewBatchSize:        input.ReviewBatchSize,
 		ReviewMaxRetry:         input.ReviewMaxRetry,
+		PriceAlertPercent:      input.PriceAlertPercent,
 		Version:                before.Version + 1,
 		UpdatedByUserID:        actor,
 		UpdatedAt:              s.now().UTC(),

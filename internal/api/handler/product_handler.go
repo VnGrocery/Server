@@ -16,6 +16,7 @@ import (
 
 type ProductService interface {
 	History(ctx context.Context, input productsvc.HistoryInput) (productsvc.ProductHistory, error)
+	Market(ctx context.Context, product domain.Product, windowDays int) (productsvc.MarketPrice, error)
 	Create(ctx context.Context, input productsvc.CreateInput) (domain.Product, error)
 	Update(ctx context.Context, input productsvc.UpdateInput) (domain.Product, error)
 	Delete(ctx context.Context, input productsvc.DeleteInput) (domain.Product, error)
@@ -699,18 +700,8 @@ func (h *ProductHandler) History(c *gin.Context) {
 
 	var market *dto.MarketPriceResponse
 	if history.Market.Comparable() {
-		marketPoints := make([]dto.PricePointResponse, 0, len(history.Market.History))
-		for _, point := range history.Market.History {
-			marketPoints = append(marketPoints, dto.PricePointResponse{At: point.At, Price: point.Price})
-		}
-		market = &dto.MarketPriceResponse{
-			CatalogKey:     history.Market.CatalogKey,
-			ShopCount:      history.Market.ShopCount,
-			CurrentAverage: history.Market.CurrentAverage,
-			CurrentLowest:  history.Market.CurrentLowest,
-			CurrentHighest: history.Market.CurrentHighest,
-			History:        marketPoints,
-		}
+		mapped := toMarketResponse(history.Market)
+		market = &mapped
 	}
 
 	c.JSON(http.StatusOK, dto.ProductHistoryResponse{
@@ -721,4 +712,62 @@ func (h *ProductHandler) History(c *gin.Context) {
 		WindowDays:    history.WindowDays,
 		Market:        market,
 	})
+}
+
+// Market answers "is this shop's price in line with everyone else's" on its
+// own, without the change history the same comparison is embedded in.
+//
+// A separate endpoint because the two are read at different moments: the
+// comparison belongs on the product page every buyer opens, the history on the
+// audit view a few of them open, and the history costs one event-log read per
+// competing shop.
+func (h *ProductHandler) Market(c *gin.Context) {
+	windowDays, err := parseOptionalPositiveIntQuery(c.Query("windowDays"), "windowDays")
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	product, err := h.products.GetByID(c.Request.Context(), c.Param("shopId"), c.Param("productId"))
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+
+	market, err := h.products.Market(c.Request.Context(), product, windowDays)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toMarketResponse(market))
+}
+
+func toMarketResponse(market productsvc.MarketPrice) dto.MarketPriceResponse {
+	points := make([]dto.PricePointResponse, 0, len(market.History))
+	for _, point := range market.History {
+		points = append(points, dto.PricePointResponse{At: point.At, Price: point.Price})
+	}
+	offers := make([]dto.MarketOfferResponse, 0, len(market.Offers))
+	for _, offer := range market.Offers {
+		offers = append(offers, dto.MarketOfferResponse{
+			ShopID:           offer.ShopID,
+			ShopName:         offer.ShopName,
+			ProductID:        offer.ProductID,
+			Price:            offer.Price,
+			Currency:         offer.Currency,
+			UpdatedAt:        offer.UpdatedAt,
+			DeviationPercent: offer.DeviationPercent,
+			Flagged:          offer.Flagged,
+		})
+	}
+	return dto.MarketPriceResponse{
+		CatalogKey:     market.CatalogKey,
+		ShopCount:      market.ShopCount,
+		CurrentAverage: market.CurrentAverage,
+		CurrentLowest:  market.CurrentLowest,
+		CurrentHighest: market.CurrentHighest,
+		History:        points,
+		Offers:         offers,
+		AlertPercent:   market.AlertPercent,
+	}
 }

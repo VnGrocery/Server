@@ -189,6 +189,42 @@ func buildSchemas() gin.H {
 				"updatedAt":   gin.H{"type": "string", "format": "date-time"},
 			},
 		},
+		"PricePointResponse": gin.H{
+			"type": "object",
+			"properties": gin.H{
+				"at":    gin.H{"type": "string", "format": "date-time"},
+				"price": gin.H{"type": "number"},
+			},
+		},
+		"MarketOfferResponse": gin.H{
+			"type": "object",
+			"properties": gin.H{
+				"shopId":    gin.H{"type": "string"},
+				"shopName":  gin.H{"type": "string"},
+				"productId": gin.H{"type": "string"},
+				"price":     gin.H{"type": "number"},
+				"currency":  gin.H{"type": "string"},
+				"updatedAt": gin.H{"type": "string", "format": "date-time"},
+				// Negative is cheaper than the cross-shop average.
+				"deviationPercent": gin.H{"type": "number"},
+				"flagged":          gin.H{"type": "boolean"},
+			},
+		},
+		"MarketPriceResponse": gin.H{
+			"type": "object",
+			"properties": gin.H{
+				"catalogKey": gin.H{"type": "string"},
+				// Includes the shop asked about. One means nobody else sells it
+				// and there is nothing to compare against.
+				"shopCount":      gin.H{"type": "integer"},
+				"currentAverage": gin.H{"type": "number"},
+				"currentLowest":  gin.H{"type": "number"},
+				"currentHighest": gin.H{"type": "number"},
+				"history":        gin.H{"type": "array", "items": gin.H{"$ref": "#/components/schemas/PricePointResponse"}},
+				"offers":         gin.H{"type": "array", "items": gin.H{"$ref": "#/components/schemas/MarketOfferResponse"}},
+				"alertPercent":   gin.H{"type": "number"},
+			},
+		},
 		"SpecItem": gin.H{
 			"type": "object",
 			"properties": gin.H{
@@ -1163,6 +1199,13 @@ func buildPaths() gin.H {
 				"responses": mergeResponses(success(http.StatusCreated, "MediaImageUploadResponse"), errorResponse),
 			},
 		},
+		"/v1/shops/{shopId}/products/{productId}/market": gin.H{
+			"get": gin.H{
+				"summary":    "Cross-shop price comparison",
+				"parameters": []gin.H{pathParam("shopId"), pathParam("productId"), queryParam("windowDays", "integer")},
+				"responses":  mergeResponses(success(http.StatusOK, "MarketPriceResponse"), errorResponse),
+			},
+		},
 		"/v1/media/clips": gin.H{
 			"post": gin.H{
 				"summary":  "Upload a product demo video or audio clip",
@@ -1746,6 +1789,12 @@ func annotatePathDocs(paths gin.H) {
 			"get": {
 				summary:     "Admin xem danh sách buyer check | Admin list buyer checks",
 				description: "Danh sách chung buyer check toàn hệ thống để lọc rủi ro và xử lý theo lô.\n\nSupports filtering by checkId, shop, product, buyer, verdict, status, and time range.",
+			},
+		},
+		"/v1/shops/{shopId}/products/{productId}/market": {
+			"get": {
+				summary:     "So sánh giá giữa các cửa hàng | Cross-shop price comparison",
+				description: "Giá hiện tại của mọi cửa hàng đang bán cùng loại nông sản, rẻ nhất trước, kèm mức lệch so với giá trung bình.\n\nTwo listings count as the same produce when the full name and the category match once folded, so different pack sizes are never averaged together. An offer is flagged when it sits further than alertPercent from the average in either direction: a price far below the market earns the same second look as one far above it. The threshold is the priceAlertPercent runtime setting.",
 			},
 		},
 		"/v1/media/clips": {

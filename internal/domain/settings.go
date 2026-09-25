@@ -29,6 +29,12 @@ const (
 	// DefaultReviewMaxRetry is how many times scoring may error on one report
 	// before it is parked as failed instead of being retried forever.
 	DefaultReviewMaxRetry = 3
+
+	// DefaultPriceAlertPercent is how far a shop's price may sit from the
+	// average of every shop selling the same produce before the comparison
+	// flags it. Twenty percent is wide enough to cover grade and packaging
+	// differences between two honest sellers of the same vegetable.
+	DefaultPriceAlertPercent = 20.0
 )
 
 // RuntimeSettings holds operational limits that can be changed without a
@@ -61,6 +67,12 @@ type RuntimeSettings struct {
 	ReviewBatchSize int `firestore:"reviewBatchSize"`
 	ReviewMaxRetry  int `firestore:"reviewMaxRetry"`
 
+	// PriceAlertPercent is the deviation from the cross-shop average at which
+	// the price comparison flags an offer. A knob because what counts as an
+	// unusual price differs between a kilo of rice and a jar of honey, and
+	// because the number ends up in front of buyers.
+	PriceAlertPercent float64 `firestore:"priceAlertPercent"`
+
 	// Counts from 1 on the first save. The event log refuses a resourceVersion
 	// of 0, and without it a settings change was being written unsigned.
 	Version int `firestore:"version"`
@@ -81,6 +93,7 @@ func DefaultRuntimeSettings() RuntimeSettings {
 		ScoreToleranceAI:       DefaultScoreToleranceAI,
 		ReviewBatchSize:        DefaultReviewBatchSize,
 		ReviewMaxRetry:         DefaultReviewMaxRetry,
+		PriceAlertPercent:      DefaultPriceAlertPercent,
 	}
 }
 
@@ -112,6 +125,11 @@ func (s RuntimeSettings) Normalized() RuntimeSettings {
 	}
 	if s.ReviewMaxRetry <= 0 {
 		s.ReviewMaxRetry = defaults.ReviewMaxRetry
+	}
+	// Above 100 the flag could never fire below the average, since a price
+	// cannot be more than 100% under one.
+	if s.PriceAlertPercent <= 0 || s.PriceAlertPercent > 100 {
+		s.PriceAlertPercent = defaults.PriceAlertPercent
 	}
 	return s
 }

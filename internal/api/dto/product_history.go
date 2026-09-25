@@ -58,6 +58,31 @@ type MarketPriceResponse struct {
 	// History is the average price in effect across those shops over the same
 	// window as the product's own series.
 	History []PricePointResponse `json:"history"`
+
+	// Offers is each shop's current price, cheapest first. Present even when
+	// only one shop sells the item, so a client can always show who is selling.
+	Offers []MarketOfferResponse `json:"offers,omitempty"`
+
+	// AlertPercent is the deviation at which an offer was flagged, echoed so
+	// the client can name the threshold the admin actually set.
+	AlertPercent float64 `json:"alertPercent,omitempty"`
+}
+
+// MarketOfferResponse is one shop's price for the shared produce.
+type MarketOfferResponse struct {
+	ShopID    string    `json:"shopId"`
+	ShopName  string    `json:"shopName,omitempty"`
+	ProductID string    `json:"productId"`
+	Price     float64   `json:"price"`
+	Currency  string    `json:"currency,omitempty"`
+	UpdatedAt time.Time `json:"updatedAt"`
+
+	// Negative means cheaper than the cross-shop average.
+	DeviationPercent float64 `json:"deviationPercent"`
+
+	// Flagged in either direction: a price far under the market deserves as
+	// much of a second look as one far over it.
+	Flagged bool `json:"flagged,omitempty"`
 }
 
 // ProductHistoryResponse is a product's change history and the price series

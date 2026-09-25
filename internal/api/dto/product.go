@@ -18,24 +18,74 @@ type DescBlock struct {
 	Caption string   `json:"caption,omitempty"`
 }
 
+// Certification is one label claimed for a product.
+//
+// Status, reviewNote and the reviewer fields are read-only: they are sent to
+// clients but ignored on the way in, because the seller filling this form is
+// the one party who must not be able to mark their own label verified.
+type Certification struct {
+	CertID string `json:"certId,omitempty"`
+
+	// ocop | vietgap | globalgap | organic | haccp | other
+	Kind          string `json:"kind"`
+	Name          string `json:"name,omitempty"`
+	Issuer        string `json:"issuer,omitempty"`
+	CertificateNo string `json:"certificateNo,omitempty"`
+
+	// 1-5, only for ocop.
+	OCOPStars int `json:"ocopStars,omitempty"`
+
+	IssuedAt    *time.Time `json:"issuedAt,omitempty"`
+	ExpiresAt   *time.Time `json:"expiresAt,omitempty"`
+	DocumentCID string     `json:"documentCid,omitempty"`
+
+	Status           string     `json:"status,omitempty"`
+	ReviewNote       string     `json:"reviewNote,omitempty"`
+	ReviewedByUserID string     `json:"reviewedByUserId,omitempty"`
+	ReviewedAt       *time.Time `json:"reviewedAt,omitempty"`
+
+	// Expired is computed from expiresAt at read time so a client does not have
+	// to decide what "now" means, and a lapsed certificate cannot be displayed
+	// as current by a client that forgot to check the date.
+	Expired bool `json:"expired,omitempty"`
+}
+
+// MediaRef is one video or audio clip attached to a product.
+type MediaRef struct {
+	CID         string `json:"cid"`
+	ContentType string `json:"contentType,omitempty"`
+	Title       string `json:"title,omitempty"`
+	DurationSec int    `json:"durationSec,omitempty"`
+	SizeBytes   int64  `json:"sizeBytes,omitempty"`
+}
+
+type ReviewCertificationRequest struct {
+	ExpectedVersion int    `json:"expectedVersion"`
+	Status          string `json:"status"`
+	ReviewNote      string `json:"reviewNote"`
+}
+
 type UpsertProductRequest struct {
 	// Why this change is being made. Required on update and delete.
 	ChangeReason string `json:"changeReason"`
 
-	ProductID       string      `json:"productId"`
-	ExpectedVersion int         `json:"expectedVersion"`
-	Name            string      `json:"name"`
-	Description     string      `json:"description"`
-	Category        string      `json:"category"`
-	Tags            []string    `json:"tags"`
-	ImageURLs       []string    `json:"imageUrls"`
-	Specs           []SpecItem  `json:"specs"`
-	DescBlocks      []DescBlock `json:"descBlocks"`
-	FreshnessNote   string      `json:"freshnessNote"`
-	FreshnessScore  float64     `json:"freshnessScore"`
-	Price           float64     `json:"price"`
-	Currency        string      `json:"currency"`
-	Status          string      `json:"status"`
+	ProductID       string          `json:"productId"`
+	ExpectedVersion int             `json:"expectedVersion"`
+	Name            string          `json:"name"`
+	Description     string          `json:"description"`
+	Category        string          `json:"category"`
+	Tags            []string        `json:"tags"`
+	ImageURLs       []string        `json:"imageUrls"`
+	Specs           []SpecItem      `json:"specs"`
+	DescBlocks      []DescBlock     `json:"descBlocks"`
+	Certifications  []Certification `json:"certifications"`
+	Videos          []MediaRef      `json:"videos"`
+	Audios          []MediaRef      `json:"audios"`
+	FreshnessNote   string          `json:"freshnessNote"`
+	FreshnessScore  float64         `json:"freshnessScore"`
+	Price           float64         `json:"price"`
+	Currency        string          `json:"currency"`
+	Status          string          `json:"status"`
 }
 
 type BulkUpsertProductRequest struct {
@@ -49,27 +99,30 @@ type ModerateProductRequest struct {
 }
 
 type ProductResponse struct {
-	ProductID         string      `json:"productId"`
-	ShopID            string      `json:"shopId"`
-	OwnerUserID       string      `json:"ownerUserId"`
-	Name              string      `json:"name"`
-	Description       string      `json:"description"`
-	Category          string      `json:"category"`
-	Tags              []string    `json:"tags"`
-	ImageURLs         []string    `json:"imageUrls"`
-	Specs             []SpecItem  `json:"specs,omitempty"`
-	DescBlocks        []DescBlock `json:"descBlocks,omitempty"`
-	FreshnessNote     string      `json:"freshnessNote"`
-	FreshnessScore    float64     `json:"freshnessScore"`
-	Price             float64     `json:"price"`
-	Currency          string      `json:"currency"`
-	Status            string      `json:"status"`
-	Version           int         `json:"version"`
-	ModeratedByUserID string      `json:"moderatedByUserId,omitempty"`
-	ModerationNote    string      `json:"moderationNote,omitempty"`
-	ModeratedAt       *time.Time  `json:"moderatedAt,omitempty"`
-	CreatedAt         time.Time   `json:"createdAt"`
-	UpdatedAt         time.Time   `json:"updatedAt"`
+	ProductID         string          `json:"productId"`
+	ShopID            string          `json:"shopId"`
+	OwnerUserID       string          `json:"ownerUserId"`
+	Name              string          `json:"name"`
+	Description       string          `json:"description"`
+	Category          string          `json:"category"`
+	Tags              []string        `json:"tags"`
+	ImageURLs         []string        `json:"imageUrls"`
+	Specs             []SpecItem      `json:"specs,omitempty"`
+	DescBlocks        []DescBlock     `json:"descBlocks,omitempty"`
+	Certifications    []Certification `json:"certifications,omitempty"`
+	Videos            []MediaRef      `json:"videos,omitempty"`
+	Audios            []MediaRef      `json:"audios,omitempty"`
+	FreshnessNote     string          `json:"freshnessNote"`
+	FreshnessScore    float64         `json:"freshnessScore"`
+	Price             float64         `json:"price"`
+	Currency          string          `json:"currency"`
+	Status            string          `json:"status"`
+	Version           int             `json:"version"`
+	ModeratedByUserID string          `json:"moderatedByUserId,omitempty"`
+	ModerationNote    string          `json:"moderationNote,omitempty"`
+	ModeratedAt       *time.Time      `json:"moderatedAt,omitempty"`
+	CreatedAt         time.Time       `json:"createdAt"`
+	UpdatedAt         time.Time       `json:"updatedAt"`
 }
 
 type ProductListResponse struct {

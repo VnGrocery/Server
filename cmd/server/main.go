@@ -318,6 +318,10 @@ func main() {
 		buyerHandler.SetUploader(uploader)
 	}
 	mediaHandler := handler.NewMediaHandler(ipfsUploadAdapterOrNil(ipfsClient), uploadCfg)
+	mediaHandler.SetClipUploadConfig(handler.NewClipUploadConfigForRuntime(
+		int64(mustParseInt(cfg.MediaMaxClipBytes, 50<<20)),
+		splitCommaSeparated(cfg.MediaAllowedClipTypes),
+	))
 	shopHandler := handler.NewShopHandler(shopManager)
 	commentHandler := handler.NewCommentHandler(commentManager)
 	voucherHandler := handler.NewVoucherHandler(voucherManager)

@@ -189,6 +189,75 @@ func buildSchemas() gin.H {
 				"updatedAt":   gin.H{"type": "string", "format": "date-time"},
 			},
 		},
+		"SpecItem": gin.H{
+			"type": "object",
+			"properties": gin.H{
+				"key":   gin.H{"type": "string"},
+				"value": gin.H{"type": "string"},
+			},
+		},
+		"DescBlock": gin.H{
+			"type": "object",
+			"properties": gin.H{
+				"type":    gin.H{"type": "string", "enum": []string{"heading", "paragraph", "bullets", "image"}},
+				"text":    gin.H{"type": "string"},
+				"items":   gin.H{"type": "array", "items": gin.H{"type": "string"}},
+				"cid":     gin.H{"type": "string"},
+				"caption": gin.H{"type": "string"},
+			},
+		},
+		"Certification": gin.H{
+			"type": "object",
+			"properties": gin.H{
+				"certId":        gin.H{"type": "string"},
+				"kind":          gin.H{"type": "string", "enum": []string{"ocop", "vietgap", "globalgap", "organic", "haccp", "other"}},
+				"name":          gin.H{"type": "string"},
+				"issuer":        gin.H{"type": "string"},
+				"certificateNo": gin.H{"type": "string"},
+				"ocopStars":     gin.H{"type": "integer", "minimum": 1, "maximum": 5},
+				"issuedAt":      gin.H{"type": "string", "format": "date-time"},
+				"expiresAt":     gin.H{"type": "string", "format": "date-time"},
+				"documentCid":   gin.H{"type": "string"},
+				// Read-only. A status sent on a create or update is ignored: only
+				// an admin review moves a label out of pending_review.
+				"status":           gin.H{"type": "string", "enum": []string{"pending_review", "verified", "rejected"}},
+				"reviewNote":       gin.H{"type": "string"},
+				"reviewedByUserId": gin.H{"type": "string"},
+				"reviewedAt":       gin.H{"type": "string", "format": "date-time"},
+				"expired":          gin.H{"type": "boolean"},
+			},
+		},
+		"MediaRef": gin.H{
+			"type": "object",
+			"properties": gin.H{
+				"cid":         gin.H{"type": "string"},
+				"contentType": gin.H{"type": "string"},
+				"title":       gin.H{"type": "string"},
+				"durationSec": gin.H{"type": "integer"},
+				"sizeBytes":   gin.H{"type": "integer", "format": "int64"},
+			},
+		},
+		"ReviewCertificationRequest": gin.H{
+			"type":     "object",
+			"required": []string{"expectedVersion", "status"},
+			"properties": gin.H{
+				"expectedVersion": gin.H{"type": "integer"},
+				"status":          gin.H{"type": "string", "enum": []string{"pending_review", "verified", "rejected"}},
+				// Required when rejecting: a verdict the seller cannot read leaves
+				// them nothing to fix.
+				"reviewNote": gin.H{"type": "string"},
+			},
+		},
+		"MediaClipUploadResponse": gin.H{
+			"type": "object",
+			"properties": gin.H{
+				"clipHash":    gin.H{"type": "string"},
+				"clipCid":     gin.H{"type": "string"},
+				"gatewayUrl":  gin.H{"type": "string"},
+				"contentType": gin.H{"type": "string"},
+				"sizeBytes":   gin.H{"type": "integer", "format": "int64"},
+			},
+		},
 		"AdminStatsEntityStats": gin.H{
 			"type": "object",
 			"properties": gin.H{
@@ -409,6 +478,11 @@ func buildSchemas() gin.H {
 					"type":  "array",
 					"items": gin.H{"type": "string"},
 				},
+				"specs":          gin.H{"type": "array", "items": gin.H{"$ref": "#/components/schemas/SpecItem"}},
+				"descBlocks":     gin.H{"type": "array", "items": gin.H{"$ref": "#/components/schemas/DescBlock"}},
+				"certifications": gin.H{"type": "array", "items": gin.H{"$ref": "#/components/schemas/Certification"}},
+				"videos":         gin.H{"type": "array", "items": gin.H{"$ref": "#/components/schemas/MediaRef"}},
+				"audios":         gin.H{"type": "array", "items": gin.H{"$ref": "#/components/schemas/MediaRef"}},
 				"freshnessNote":  gin.H{"type": "string"},
 				"freshnessScore": gin.H{"type": "number"},
 				"price":          gin.H{"type": "number"},
@@ -1089,6 +1163,27 @@ func buildPaths() gin.H {
 				"responses": mergeResponses(success(http.StatusCreated, "MediaImageUploadResponse"), errorResponse),
 			},
 		},
+		"/v1/media/clips": gin.H{
+			"post": gin.H{
+				"summary":  "Upload a product demo video or audio clip",
+				"security": []gin.H{{"bearerAuth": []string{}}},
+				"requestBody": gin.H{
+					"required": true,
+					"content": gin.H{
+						"multipart/form-data": gin.H{
+							"schema": gin.H{
+								"type":     "object",
+								"required": []string{"clip"},
+								"properties": gin.H{
+									"clip": gin.H{"type": "string", "format": "binary"},
+								},
+							},
+						},
+					},
+				},
+				"responses": mergeResponses(success(http.StatusCreated, "MediaClipUploadResponse"), errorResponse),
+			},
+		},
 		"/v1/shops/{shopId}/products": gin.H{
 			"get": gin.H{
 				"summary": "List shop products",
@@ -1286,6 +1381,15 @@ func buildPaths() gin.H {
 				"parameters":  []gin.H{pathParam("shopId")},
 				"requestBody": jsonBody("ModerateShopRequest"),
 				"responses":   mergeResponses(success(http.StatusOK, "ShopResponse"), errorResponse),
+			},
+		},
+		"/v1/admin/products/{productId}/certifications/{certId}": gin.H{
+			"patch": gin.H{
+				"summary":     "Admin review a product certification",
+				"security":    []gin.H{{"bearerAuth": []string{}}},
+				"parameters":  []gin.H{pathParam("productId"), pathParam("certId")},
+				"requestBody": jsonBody("ReviewCertificationRequest"),
+				"responses":   mergeResponses(success(http.StatusOK, "ProductResponse"), errorResponse),
 			},
 		},
 		"/v1/admin/stats": gin.H{
@@ -1642,6 +1746,18 @@ func annotatePathDocs(paths gin.H) {
 			"get": {
 				summary:     "Admin xem danh sách buyer check | Admin list buyer checks",
 				description: "Danh sách chung buyer check toàn hệ thống để lọc rủi ro và xử lý theo lô.\n\nSupports filtering by checkId, shop, product, buyer, verdict, status, and time range.",
+			},
+		},
+		"/v1/media/clips": {
+			"post": {
+				summary:     "Tải video/audio demo sản phẩm | Upload a product demo clip",
+				description: "Tải lên video hoặc audio giới thiệu sản phẩm, trả về CID trên IPFS và sha256 của tệp.\n\nSize limit and accepted formats come from MEDIA_MAX_CLIP_BYTES and MEDIA_ALLOWED_CLIP_TYPES. Nothing is transcoded, so the clip a buyer plays is byte for byte the one the seller uploaded.",
+			},
+		},
+		"/v1/admin/products/{productId}/certifications/{certId}": {
+			"patch": {
+				summary:     "Admin duyệt chứng nhận sản phẩm | Review a product certification",
+				description: "Admin xác nhận hoặc từ chối một nhãn chứng nhận (OCOP, VietGAP, GlobalGAP, hữu cơ, HACCP) sau khi đối chiếu bản scan trong documentCid.\n\nSellers cannot set this themselves. Editing the kind, issuer, certificate number, star count or scanned document of an already-verified label sends it back to pending_review, so a verified badge cannot survive a rewrite of what it certified.",
 			},
 		},
 		"/v1/admin/stats": {

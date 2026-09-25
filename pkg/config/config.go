@@ -57,6 +57,8 @@ type Config struct {
 	IPFSGatewayURL             string
 	MediaMaxImageBytes         string
 	MediaAllowedTypes          string
+	MediaMaxClipBytes          string
+	MediaAllowedClipTypes      string
 	RateLimitBackend           string
 	RateLimitCollection        string
 	RateLimitMaxRequests       string
@@ -128,6 +130,8 @@ func Load() (Config, error) {
 		IPFSGatewayURL:             getEnvOrDefault("IPFS_GATEWAY_URL", "http://127.0.0.1:8080"),
 		MediaMaxImageBytes:         getEnvOrDefault("MEDIA_MAX_IMAGE_BYTES", "10485760"),
 		MediaAllowedTypes:          getEnvOrDefault("MEDIA_ALLOWED_TYPES", "image/jpeg,image/png,image/webp"),
+		MediaMaxClipBytes:          getEnvOrDefault("MEDIA_MAX_CLIP_BYTES", "52428800"),
+		MediaAllowedClipTypes:      getEnvOrDefault("MEDIA_ALLOWED_CLIP_TYPES", "video/mp4,video/webm,video/quicktime,audio/mpeg,audio/mp4,audio/aac,audio/wav"),
 		RateLimitBackend:           getEnvOrDefault("RATE_LIMIT_BACKEND", "memory"),
 		RateLimitCollection:        getEnvOrDefault("RATE_LIMIT_COLLECTION", "rate_limits"),
 		RateLimitMaxRequests:       getEnvOrDefault("RATE_LIMIT_MAX_REQUESTS", "120"),

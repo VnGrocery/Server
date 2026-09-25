@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -19,6 +20,7 @@ type ProductService interface {
 	Update(ctx context.Context, input productsvc.UpdateInput) (domain.Product, error)
 	Delete(ctx context.Context, input productsvc.DeleteInput) (domain.Product, error)
 	Moderate(ctx context.Context, input productsvc.ModerateInput) (domain.Product, error)
+	ReviewCertification(ctx context.Context, input productsvc.ReviewCertificationInput) (domain.Product, error)
 	BulkUpsert(ctx context.Context, input productsvc.BulkUpsertInput) ([]domain.Product, error)
 	GetByID(ctx context.Context, shopID, productID string) (domain.Product, error)
 	List(ctx context.Context, input productsvc.ListInput) ([]domain.Product, error)
@@ -59,6 +61,9 @@ func (h *ProductHandler) Create(c *gin.Context) {
 		ImageURLs:      request.ImageURLs,
 		Specs:          toDomainSpecs(request.Specs),
 		DescBlocks:     toDomainDescBlocks(request.DescBlocks),
+		Certifications: toDomainCertifications(request.Certifications),
+		Videos:         toDomainMedia(request.Videos),
+		Audios:         toDomainMedia(request.Audios),
 		FreshnessNote:  request.FreshnessNote,
 		FreshnessScore: request.FreshnessScore,
 		Price:          request.Price,
@@ -98,6 +103,9 @@ func (h *ProductHandler) Update(c *gin.Context) {
 		ImageURLs:       request.ImageURLs,
 		Specs:           toDomainSpecs(request.Specs),
 		DescBlocks:      toDomainDescBlocks(request.DescBlocks),
+		Certifications:  toDomainCertifications(request.Certifications),
+		Videos:          toDomainMedia(request.Videos),
+		Audios:          toDomainMedia(request.Audios),
 		FreshnessNote:   request.FreshnessNote,
 		FreshnessScore:  request.FreshnessScore,
 		Price:           request.Price,
@@ -163,6 +171,118 @@ func (h *ProductHandler) Moderate(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, toProductResponse(product))
+}
+
+// ReviewCertification records an admin verdict on one of a product's labels.
+func (h *ProductHandler) ReviewCertification(c *gin.Context) {
+	principal, ok := middleware.GetPrincipal(c)
+	if !ok {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "authenticated principal was not found in request context"})
+		return
+	}
+
+	var request dto.ReviewCertificationRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid JSON payload"})
+		return
+	}
+
+	product, err := h.products.ReviewCertification(c.Request.Context(), productsvc.ReviewCertificationInput{
+		ProductID:       c.Param("productId"),
+		CertID:          c.Param("certId"),
+		ModeratorUserID: principal.UserID,
+		ExpectedVersion: request.ExpectedVersion,
+		Status:          request.Status,
+		ReviewNote:      request.ReviewNote,
+	})
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toProductResponse(product))
+}
+
+// toDomainCertifications drops the review fields the client sent. They are
+// output-only: trusting them here would let a seller verify their own label.
+func toDomainCertifications(items []dto.Certification) []productsvc.CertificationInput {
+	if len(items) == 0 {
+		return nil
+	}
+	result := make([]productsvc.CertificationInput, 0, len(items))
+	for _, item := range items {
+		result = append(result, productsvc.CertificationInput{
+			CertID:        item.CertID,
+			Kind:          item.Kind,
+			Name:          item.Name,
+			Issuer:        item.Issuer,
+			CertificateNo: item.CertificateNo,
+			OCOPStars:     item.OCOPStars,
+			IssuedAt:      item.IssuedAt,
+			ExpiresAt:     item.ExpiresAt,
+			DocumentCID:   item.DocumentCID,
+		})
+	}
+	return result
+}
+
+func toCertificationResponse(items []domain.Certification, now time.Time) []dto.Certification {
+	if len(items) == 0 {
+		return nil
+	}
+	result := make([]dto.Certification, 0, len(items))
+	for _, item := range items {
+		result = append(result, dto.Certification{
+			CertID:           item.CertID,
+			Kind:             item.Kind,
+			Name:             item.Name,
+			Issuer:           item.Issuer,
+			CertificateNo:    item.CertificateNo,
+			OCOPStars:        item.OCOPStars,
+			IssuedAt:         item.IssuedAt,
+			ExpiresAt:        item.ExpiresAt,
+			DocumentCID:      item.DocumentCID,
+			Status:           item.Status,
+			ReviewNote:       item.ReviewNote,
+			ReviewedByUserID: item.ReviewedByUserID,
+			ReviewedAt:       item.ReviewedAt,
+			Expired:          item.Expired(now),
+		})
+	}
+	return result
+}
+
+func toDomainMedia(items []dto.MediaRef) []productsvc.MediaInput {
+	if len(items) == 0 {
+		return nil
+	}
+	result := make([]productsvc.MediaInput, 0, len(items))
+	for _, item := range items {
+		result = append(result, productsvc.MediaInput{
+			CID:         item.CID,
+			ContentType: item.ContentType,
+			Title:       item.Title,
+			DurationSec: item.DurationSec,
+			SizeBytes:   item.SizeBytes,
+		})
+	}
+	return result
+}
+
+func toMediaResponse(items []domain.MediaRef) []dto.MediaRef {
+	if len(items) == 0 {
+		return nil
+	}
+	result := make([]dto.MediaRef, 0, len(items))
+	for _, item := range items {
+		result = append(result, dto.MediaRef{
+			CID:         item.CID,
+			ContentType: item.ContentType,
+			Title:       item.Title,
+			DurationSec: item.DurationSec,
+			SizeBytes:   item.SizeBytes,
+		})
+	}
+	return result
 }
 
 func (h *ProductHandler) BulkUpsert(c *gin.Context) {
@@ -507,6 +627,9 @@ func toProductResponse(product domain.Product) dto.ProductResponse {
 		ImageURLs:         product.ImageURLs,
 		Specs:             toSpecResponse(product.Specs),
 		DescBlocks:        toDescBlockResponse(product.DescBlocks),
+		Certifications:    toCertificationResponse(product.Certifications, time.Now().UTC()),
+		Videos:            toMediaResponse(product.Videos),
+		Audios:            toMediaResponse(product.Audios),
 		FreshnessNote:     product.FreshnessNote,
 		FreshnessScore:    product.FreshnessScore,
 		Price:             product.Price,

@@ -52,6 +52,9 @@ type CreateInput struct {
 	ImageURLs      []string
 	Specs          []domain.SpecItem
 	DescBlocks     []domain.DescBlock
+	Certifications []CertificationInput
+	Videos         []MediaInput
+	Audios         []MediaInput
 	FreshnessNote  string
 	FreshnessScore float64
 	Price          float64
@@ -76,6 +79,9 @@ type UpdateInput struct {
 	ImageURLs       []string
 	Specs           []domain.SpecItem
 	DescBlocks      []domain.DescBlock
+	Certifications  []CertificationInput
+	Videos          []MediaInput
+	Audios          []MediaInput
 	FreshnessNote   string
 	FreshnessScore  float64
 	Price           float64
@@ -249,6 +255,10 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Product
 	}
 
 	now := s.now().UTC()
+	certifications, err := normalizeCertifications(input.Certifications, nil, now)
+	if err != nil {
+		return domain.Product{}, err
+	}
 	product := domain.Product{
 		ProductID:      uuid.NewString(),
 		ShopID:         shop.ShopID,
@@ -260,6 +270,9 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Product
 		ImageURLs:      normalizeStringSlice(input.ImageURLs),
 		Specs:          normalizeSpecs(input.Specs),
 		DescBlocks:     normalizeDescBlocks(input.DescBlocks),
+		Certifications: certifications,
+		Videos:         normalizeMedia(input.Videos),
+		Audios:         normalizeMedia(input.Audios),
 		FreshnessNote:  strings.TrimSpace(input.FreshnessNote),
 		FreshnessScore: input.FreshnessScore,
 		Price:          input.Price,
@@ -317,6 +330,13 @@ func (s *Service) Update(ctx context.Context, input UpdateInput) (domain.Product
 	existing.ImageURLs = normalizeStringSlice(input.ImageURLs)
 	existing.Specs = normalizeSpecs(input.Specs)
 	existing.DescBlocks = normalizeDescBlocks(input.DescBlocks)
+	certifications, err := normalizeCertifications(input.Certifications, before.Certifications, s.now().UTC())
+	if err != nil {
+		return domain.Product{}, err
+	}
+	existing.Certifications = certifications
+	existing.Videos = normalizeMedia(input.Videos)
+	existing.Audios = normalizeMedia(input.Audios)
 	existing.FreshnessNote = strings.TrimSpace(input.FreshnessNote)
 	existing.FreshnessScore = input.FreshnessScore
 	existing.Price = input.Price

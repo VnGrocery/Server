@@ -769,6 +769,19 @@ func (productHandlerStub) Moderate(ctx context.Context, input productservice.Mod
 	}, nil
 }
 
+func (productHandlerStub) ReviewCertification(ctx context.Context, input productservice.ReviewCertificationInput) (domain.Product, error) {
+	return domain.Product{
+		ProductID: input.ProductID,
+		Version:   input.ExpectedVersion + 1,
+		Certifications: []domain.Certification{{
+			CertID:           input.CertID,
+			Status:           input.Status,
+			ReviewNote:       input.ReviewNote,
+			ReviewedByUserID: input.ModeratorUserID,
+		}},
+	}, nil
+}
+
 func (productHandlerStub) BulkUpsert(ctx context.Context, input productservice.BulkUpsertInput) ([]domain.Product, error) {
 	return []domain.Product{{
 		ProductID:   "product-1",

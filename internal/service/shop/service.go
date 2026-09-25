@@ -14,6 +14,7 @@ import (
 	"vngrocery/internal/domain"
 	"vngrocery/internal/repository"
 	"vngrocery/internal/service/audit"
+	notificationsvc "vngrocery/internal/service/notification"
 	"vngrocery/internal/textsearch"
 )
 
@@ -219,6 +220,7 @@ type Service struct {
 	audit         AuditLogger
 	integrity     PledgeIntegrityReader
 	shopIntegrity ShopIntegrityManager
+	notifier      notificationsvc.Notifier
 	now           func() time.Time
 }
 
@@ -342,6 +344,11 @@ func (s *Service) SetPledgeIntegrityReader(reader PledgeIntegrityReader) {
 
 func (s *Service) SetShopIntegrityManager(manager ShopIntegrityManager) {
 	s.shopIntegrity = manager
+}
+
+// SetNotifier is optional: nil means the server runs without notifications.
+func (s *Service) SetNotifier(notifier notificationsvc.Notifier) {
+	s.notifier = notifier
 }
 
 type ReviewInput struct {
@@ -557,6 +564,14 @@ func (s *Service) Moderate(ctx context.Context, input ModerateInput) (domain.Sho
 	}, "moderated", existing.ModerationNote); err != nil {
 		return domain.Shop{}, err
 	}
+	notificationsvc.Notify(ctx, s.notifier, notificationsvc.CreateInput{
+		UserID:       existing.OwnerUserID,
+		Kind:         domain.NotificationShopModerated,
+		Title:        fmt.Sprintf("Cửa hàng %q: %s", existing.Name, existing.Status),
+		Body:         existing.ModerationNote,
+		ResourceType: "shop",
+		ResourceID:   existing.ShopID,
+	})
 
 	return existing, nil
 }

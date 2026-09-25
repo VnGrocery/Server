@@ -14,6 +14,7 @@ import (
 	"vngrocery/internal/repository"
 	"vngrocery/internal/service/audit"
 	visionservice "vngrocery/internal/service/vision"
+	notificationsvc "vngrocery/internal/service/notification"
 	shopsvc "vngrocery/internal/service/shop"
 	"vngrocery/internal/textsearch"
 )
@@ -197,6 +198,9 @@ type Service struct {
 
 	// Set through SetSettings; nil falls back to the default limits.
 	settings SettingsReader
+
+	// Set through SetNotifier; nil means the server runs without notifications.
+	notifier notificationsvc.Notifier
 
 	// Set through SetFreshnessReviewDeps. All three nil means the review queue
 	// is off and reports stay pending rather than being marked verified.
@@ -451,6 +455,14 @@ func (s *Service) Moderate(ctx context.Context, input ModerateInput) (domain.Pro
 	if err := s.logMutation(ctx, existing.ModeratedByUserID, existing.ProductID, existing.Version, "product.moderated", audit.MutationPayload{Before: before, After: existing}, "moderated", existing.ModerationNote); err != nil {
 		return domain.Product{}, err
 	}
+	notificationsvc.Notify(ctx, s.notifier, notificationsvc.CreateInput{
+		UserID:       existing.OwnerUserID,
+		Kind:         domain.NotificationProductModerated,
+		Title:        fmt.Sprintf("Sản phẩm %q đã được duyệt: %s", existing.Name, existing.Status),
+		Body:         existing.ModerationNote,
+		ResourceType: "product",
+		ResourceID:   existing.ProductID,
+	})
 	return existing, nil
 }
 
@@ -662,6 +674,14 @@ func (s *Service) ModerateFreshnessReport(ctx context.Context, input ModerateFre
 	}, report.Status); err != nil {
 		return domain.ProductFreshnessReport{}, err
 	}
+	notificationsvc.Notify(ctx, s.notifier, notificationsvc.CreateInput{
+		UserID:       report.ReporterUserID,
+		Kind:         domain.NotificationFreshnessReviewed,
+		Title:        fmt.Sprintf("Đánh giá độ tươi của bạn: %s", report.Status),
+		Body:         report.ModerationNote,
+		ResourceType: "product_freshness_report",
+		ResourceID:   report.ReportID,
+	})
 	return report, nil
 }
 
@@ -863,6 +883,8 @@ type SettingsReader interface {
 }
 
 func (s *Service) SetSettings(reader SettingsReader) { s.settings = reader }
+
+func (s *Service) SetNotifier(notifier notificationsvc.Notifier) { s.notifier = notifier }
 
 // runtimeSettings falls back to the defaults when no reader is wired or the
 // read fails, so a settings outage cannot silently remove the limit.

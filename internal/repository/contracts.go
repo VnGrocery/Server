@@ -70,6 +70,16 @@ type ProductFreshnessReportRepository interface {
 	ListByChainAnchorStatus(ctx context.Context, status string, limit int) ([]domain.ProductFreshnessReport, error)
 }
 
+// NotificationRepository stores the messages waiting for each person.
+type NotificationRepository interface {
+	Save(ctx context.Context, notification domain.Notification) error
+	GetByID(ctx context.Context, notificationID string) (domain.Notification, error)
+
+	// ListByUserID returns one person's messages newest first. A limit of 0
+	// means every one of them.
+	ListByUserID(ctx context.Context, userID string, limit int) ([]domain.Notification, error)
+}
+
 // SettingsRepository stores the single runtime settings document.
 type SettingsRepository interface {
 	Get(ctx context.Context) (domain.RuntimeSettings, error)

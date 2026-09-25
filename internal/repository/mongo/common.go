@@ -31,6 +31,7 @@ const (
 	engagementsCollection             = "engagements"
 	engagementCountsCollection        = "engagement_counts"
 	settingsCollection                = "settings"
+	notificationsCollection           = "notifications"
 )
 
 func saveByID(ctx context.Context, collection *mongo.Collection, id string, value any) error {

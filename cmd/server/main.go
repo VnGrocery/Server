@@ -27,6 +27,7 @@ import (
 	commentservice "vngrocery/internal/service/comment"
 	engagementservice "vngrocery/internal/service/engagement"
 	integrityservice "vngrocery/internal/service/integrity"
+	notificationservice "vngrocery/internal/service/notification"
 	productservice "vngrocery/internal/service/product"
 	recommendservice "vngrocery/internal/service/recommend"
 	sellerservice "vngrocery/internal/service/seller"
@@ -159,6 +160,7 @@ func main() {
 	bundleTokenUseRepository = mongorepo.NewBundleTokenUseRepository(mongoApp.Database)
 	eventLogRepository = mongorepo.NewEventLogRepository(mongoApp.Database)
 	settingsRepository := mongorepo.NewSettingsRepository(mongoApp.Database)
+	notificationRepository := mongorepo.NewNotificationRepository(mongoApp.Database)
 	rateLimitStore = middleware.NewMemoryRateLimitStore()
 	if cfg.RateLimitBackend == "firestore" {
 		log.Printf("RATE_LIMIT_BACKEND=firestore ignored because MongoDB is active; using memory rate limit store")
@@ -335,6 +337,14 @@ func main() {
 		integrityManager,
 	)
 	engagementHandler := handler.NewEngagementHandler(engagementManager)
+
+	// Notifications are raised by whichever service made the decision, so they
+	// are set after those services exist rather than passed to a constructor.
+	notificationManager := notificationservice.NewService(notificationRepository)
+	notificationHandler := handler.NewNotificationHandler(notificationManager)
+	productManager.SetNotifier(notificationManager)
+	shopManager.SetNotifier(notificationManager)
+	commentManager.SetNotifier(notificationManager)
 	// Suggestions read the same shop listing the discovery screens use, so they
 	// can never point at a shop those screens would have hidden.
 	recommendationManager := recommendservice.NewService(
@@ -364,6 +374,7 @@ func main() {
 		VoucherHandler:            voucherHandler,
 		RecommendationHandler:     recommendationHandler,
 		EngagementHandler:         engagementHandler,
+		NotificationHandler:       notificationHandler,
 		AuthMiddleware:            authMiddleware,
 		AdminMiddleware:           adminMiddleware,
 		Metrics:                   metrics,

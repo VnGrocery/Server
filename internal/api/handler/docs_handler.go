@@ -911,6 +911,9 @@ func buildSchemas() gin.H {
 	schemas["VoucherCheckRequest"] = gin.H{"type": "object", "required": []string{"code", "shopId", "orderValue"}, "properties": gin.H{"code": gin.H{"type": "string"}, "shopId": gin.H{"type": "string"}, "orderValue": gin.H{"type": "integer"}}}
 	schemas["VoucherCheckResponse"] = gin.H{"type": "object", "properties": gin.H{"voucher": gin.H{"$ref": "#/components/schemas/VoucherResponse"}, "valid": gin.H{"type": "boolean"}, "message": gin.H{"type": "string"}, "discountAmount": gin.H{"type": "integer"}, "finalPrice": gin.H{"type": "integer"}}}
 	schemas["UserVoucherResponse"] = gin.H{"type": "object", "properties": gin.H{"userVoucherId": gin.H{"type": "string"}, "voucherId": gin.H{"type": "string"}, "used": gin.H{"type": "boolean"}, "usedAt": gin.H{"type": "string", "format": "date-time"}, "voucher": gin.H{"$ref": "#/components/schemas/VoucherResponse"}}}
+	schemas["NotificationResponse"] = gin.H{"type": "object", "properties": gin.H{"notificationId": gin.H{"type": "string"}, "kind": gin.H{"type": "string"}, "title": gin.H{"type": "string"}, "body": gin.H{"type": "string"}, "resourceType": gin.H{"type": "string"}, "resourceId": gin.H{"type": "string"}, "read": gin.H{"type": "boolean"}, "readAt": gin.H{"type": "string", "format": "date-time"}, "createdAt": gin.H{"type": "string", "format": "date-time"}}}
+	schemas["NotificationListResponse"] = gin.H{"type": "object", "properties": gin.H{"items": gin.H{"type": "array", "items": gin.H{"$ref": "#/components/schemas/NotificationResponse"}}, "unread": gin.H{"type": "integer"}}}
+	schemas["MarkNotificationsReadResponse"] = gin.H{"type": "object", "properties": gin.H{"marked": gin.H{"type": "integer"}, "unread": gin.H{"type": "integer"}}}
 
 	return schemas
 }
@@ -1589,6 +1592,9 @@ func buildPaths() gin.H {
 	}}
 	paths["/v1/me/vouchers"] = gin.H{"get": gin.H{"summary": "List the authenticated user's voucher wallet", "security": []gin.H{{"bearerAuth": []string{}}}, "responses": errorResponse}, "post": gin.H{"summary": "Save a voucher to the authenticated user's wallet", "security": []gin.H{{"bearerAuth": []string{}}}, "responses": mergeResponses(success(http.StatusCreated, "UserVoucherResponse"), errorResponse)}}
 	paths["/v1/me/vouchers/{userVoucherId}/use"] = gin.H{"post": gin.H{"summary": "Mark a wallet voucher as used", "security": []gin.H{{"bearerAuth": []string{}}}, "parameters": []gin.H{pathParam("userVoucherId")}, "responses": mergeResponses(success(http.StatusOK, "UserVoucherResponse"), errorResponse)}}
+	paths["/v1/me/notifications"] = gin.H{"get": gin.H{"summary": "List the authenticated user's notifications", "security": []gin.H{{"bearerAuth": []string{}}}, "parameters": []gin.H{queryParam("limit", "integer")}, "responses": mergeResponses(success(http.StatusOK, "NotificationListResponse"), errorResponse)}}
+	paths["/v1/me/notifications/read-all"] = gin.H{"post": gin.H{"summary": "Mark every notification read", "security": []gin.H{{"bearerAuth": []string{}}}, "responses": mergeResponses(success(http.StatusOK, "MarkNotificationsReadResponse"), errorResponse)}}
+	paths["/v1/me/notifications/{notificationId}/read"] = gin.H{"post": gin.H{"summary": "Mark one notification read", "security": []gin.H{{"bearerAuth": []string{}}}, "parameters": []gin.H{pathParam("notificationId")}, "responses": mergeResponses(success(http.StatusOK, "NotificationResponse"), errorResponse)}}
 
 	annotatePathDocs(paths)
 	return paths
@@ -1867,6 +1873,24 @@ func annotatePathDocs(paths gin.H) {
 			"post": {
 				summary:     "Seller cấp lại token bó hàng | Re-issue bundle token",
 				description: "Cấp lại bundle token đã ký cho pledge đang tồn tại khi token cũ hết hạn hoặc buyer cần quét lại.\n\nOnly owner of the shop can issue token for its pledge.",
+			},
+		},
+		"/v1/me/notifications": {
+			"get": {
+				summary:     "Danh sách thông báo | List notifications",
+				description: "Thông báo của chính người gọi, mới nhất trước. userId lấy từ token nên không thể đọc hộp thư của người khác.\n\nunread đếm toàn bộ thông báo chưa đọc, không chỉ trang hiện tại, để badge vẫn đúng khi người dùng để dồn hàng trăm tin.\n\nThông báo được ghi trực tiếp vào MongoDB khi hành động tương ứng commit; hệ thống không dùng message broker ngoài.",
+			},
+		},
+		"/v1/me/notifications/read-all": {
+			"post": {
+				summary:     "Đánh dấu đã đọc tất cả | Mark all read",
+				description: "Xoá badge và trả về số thông báo vừa được đánh dấu. Gọi lần hai trả về marked = 0 thay vì đóng dấu lại thời gian đọc.",
+			},
+		},
+		"/v1/me/notifications/{notificationId}/read": {
+			"post": {
+				summary:     "Đánh dấu đã đọc | Mark one read",
+				description: "Chỉ chủ sở hữu thông báo mới đánh dấu được; người khác nhận 403 chứ không phải 404, vì id là có thật.\n\nĐọc lại một thông báo đã đọc không phải lỗi và readAt giữ nguyên lần đọc đầu tiên.",
 			},
 		},
 		"/v1/buyer/check": {

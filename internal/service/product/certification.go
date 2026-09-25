@@ -10,6 +10,7 @@ import (
 
 	"vngrocery/internal/domain"
 	"vngrocery/internal/service/audit"
+	notificationsvc "vngrocery/internal/service/notification"
 )
 
 // CertificationInput is one label as the seller submitted it.
@@ -250,6 +251,14 @@ func (s *Service) ReviewCertification(ctx context.Context, input ReviewCertifica
 		"product.certification.reviewed", audit.MutationPayload{Before: before, After: existing}, status, note); err != nil {
 		return domain.Product{}, err
 	}
+	notificationsvc.Notify(ctx, s.notifier, notificationsvc.CreateInput{
+		UserID:       existing.OwnerUserID,
+		Kind:         domain.NotificationCertificationReviewed,
+		Title:        fmt.Sprintf("Chứng nhận %q của sản phẩm %q: %s", certifications[index].Kind, existing.Name, status),
+		Body:         note,
+		ResourceType: "product",
+		ResourceID:   existing.ProductID,
+	})
 	return existing, nil
 }
 

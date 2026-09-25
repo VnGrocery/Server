@@ -19,6 +19,7 @@ import (
 	"vngrocery/internal/domain"
 	"vngrocery/internal/repository"
 	"vngrocery/internal/service/audit"
+	notificationsvc "vngrocery/internal/service/notification"
 )
 
 var (
@@ -54,6 +55,7 @@ type Service struct {
 	checks   repository.BuyerCheckRepository
 	users    repository.UserRepository
 	audit    AuditLogger
+	notifier notificationsvc.Notifier
 	now      func() time.Time
 }
 
@@ -74,6 +76,11 @@ func NewService(
 		audit:    auditLogger,
 		now:      time.Now,
 	}
+}
+
+// SetNotifier is optional: nil means the server runs without notifications.
+func (s *Service) SetNotifier(notifier notificationsvc.Notifier) {
+	s.notifier = notifier
 }
 
 // WithClock replaces the clock, so tests can pin timestamps.
@@ -425,6 +432,14 @@ func (s *Service) Moderate(ctx context.Context, input ModerateInput) (domain.Pro
 	}); err != nil {
 		return domain.ProductComment{}, err
 	}
+	notificationsvc.Notify(ctx, s.notifier, notificationsvc.CreateInput{
+		UserID:       comment.AuthorUserID,
+		Kind:         domain.NotificationCommentModerated,
+		Title:        fmt.Sprintf("Bình luận của bạn: %s", comment.Status),
+		Body:         reason,
+		ResourceType: "product_comment",
+		ResourceID:   comment.CommentID,
+	})
 	return comment, nil
 }
 
@@ -466,6 +481,14 @@ func (s *Service) Reply(ctx context.Context, input ReplyInput) (domain.ProductCo
 	}); err != nil {
 		return domain.ProductComment{}, err
 	}
+	notificationsvc.Notify(ctx, s.notifier, notificationsvc.CreateInput{
+		UserID:       comment.AuthorUserID,
+		Kind:         domain.NotificationCommentReplied,
+		Title:        "Cửa hàng đã trả lời bình luận của bạn",
+		Body:         comment.ShopReplyBody,
+		ResourceType: "product_comment",
+		ResourceID:   comment.CommentID,
+	})
 	return comment, nil
 }
 

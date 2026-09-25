@@ -28,6 +28,7 @@ type Dependencies struct {
 	VoucherHandler            *handler.VoucherHandler
 	RecommendationHandler     *handler.RecommendationHandler
 	EngagementHandler         *handler.EngagementHandler
+	NotificationHandler       *handler.NotificationHandler
 	AuthMiddleware            *middleware.AuthRequired
 	AdminMiddleware           *middleware.AdminRequired
 	Metrics                   *middleware.Metrics
@@ -148,6 +149,11 @@ func New(deps Dependencies) *gin.Engine {
 		}
 		v1.POST("/shops/:shopId/reviews", deps.AuthMiddleware.Handle(), deps.ShopHandler.CreateReview)
 		v1.DELETE("/shops/:shopId/reviews/me", deps.AuthMiddleware.Handle(), deps.ShopHandler.DeleteReview)
+		if deps.NotificationHandler != nil {
+			v1.GET("/me/notifications", deps.AuthMiddleware.Handle(), deps.NotificationHandler.List)
+			v1.POST("/me/notifications/read-all", deps.AuthMiddleware.Handle(), deps.NotificationHandler.MarkAllRead)
+			v1.POST("/me/notifications/:notificationId/read", deps.AuthMiddleware.Handle(), deps.NotificationHandler.MarkRead)
+		}
 		if deps.VoucherHandler != nil {
 			v1.POST("/shops/:shopId/vouchers", deps.AuthMiddleware.Handle(), deps.VoucherHandler.Create)
 			v1.GET("/me/vouchers", deps.AuthMiddleware.Handle(), deps.VoucherHandler.Wallet)

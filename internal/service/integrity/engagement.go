@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"vngrocery/internal/domain"
 	"vngrocery/internal/repository"
@@ -37,7 +38,7 @@ func HashEngagementCount(count domain.EngagementCount) (string, error) {
 		Likes:      count.Likes,
 		Loves:      count.Loves,
 		Version:    count.Version,
-		UpdatedAt:  count.UpdatedAt.UTC().Format("2006-01-02T15:04:05.999999999Z07:00"),
+		UpdatedAt:  count.UpdatedAt.UTC().Truncate(time.Millisecond).Format(time.RFC3339Nano),
 	})
 	if err != nil {
 		return "", fmt.Errorf("failed to marshal engagement count payload: %w", err)
@@ -123,6 +124,11 @@ func (s *Service) ProcessPendingEngagementCounts(ctx context.Context, limit int)
 	}
 	for _, count := range counts {
 		updated, syncErr := s.SyncEngagementCount(ctx, count)
+		// Avoid clobbering concurrent Like/Follow increments that landed while
+		// waiting on a chain transaction receipt.
+		if current, getErr := s.engagements.GetCount(ctx, count.CountID); getErr == nil && current.CountID != "" && current.Version != count.Version {
+			continue
+		}
 		if saveErr := s.engagements.SaveCount(ctx, updated); saveErr != nil {
 			return saveErr
 		}
@@ -140,7 +146,14 @@ func (s *Service) VerifyEngagementCount(ctx context.Context, count domain.Engage
 	if s.chain == nil || strings.TrimSpace(count.DataHash) == "" {
 		return false, nil
 	}
-	return s.chain.Verify(ctx, engagementRecordID(count.CountID), count.DataHash)
+	computed, err := HashEngagementCount(count)
+	if err != nil {
+		return false, err
+	}
+	if !sameHash(computed, count.DataHash) {
+		return false, nil
+	}
+	return s.chain.Verify(ctx, engagementRecordID(count.CountID), computed)
 }
 
 func (s *Service) applyAnchoredEngagementCount(count domain.EngagementCount, commit CommitResult) domain.EngagementCount {

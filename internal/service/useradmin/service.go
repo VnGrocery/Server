@@ -74,11 +74,12 @@ type AuditLogger interface {
 }
 
 type Service struct {
-	users     repository.UserRepository
-	authUsers repository.AuthUserRepository
-	keys      authservice.AccountKeyStore
-	audit     AuditLogger
-	now       func() time.Time
+	users         repository.UserRepository
+	authUsers     repository.AuthUserRepository
+	refreshTokens repository.RefreshTokenRepository
+	keys          authservice.AccountKeyStore
+	audit         AuditLogger
+	now           func() time.Time
 }
 
 func NewService(users repository.UserRepository, authUsers repository.AuthUserRepository, keys authservice.AccountKeyStore, auditLogger AuditLogger) *Service {
@@ -88,6 +89,23 @@ func NewService(users repository.UserRepository, authUsers repository.AuthUserRe
 		keys:      keys,
 		audit:     auditLogger,
 		now:       time.Now,
+	}
+}
+
+func (s *Service) SetRefreshTokenRepository(repo repository.RefreshTokenRepository) {
+	s.refreshTokens = repo
+}
+
+type refreshTokenBulkRevoker interface {
+	RevokeByUserID(ctx context.Context, userID string, revokedAt time.Time) error
+}
+
+func (s *Service) revokeAllRefreshTokens(ctx context.Context, userID string, now time.Time) {
+	if s.refreshTokens == nil || strings.TrimSpace(userID) == "" {
+		return
+	}
+	if revoker, ok := s.refreshTokens.(refreshTokenBulkRevoker); ok {
+		_ = revoker.RevokeByUserID(ctx, userID, now)
 	}
 }
 
@@ -115,7 +133,10 @@ func (s *Service) List(ctx context.Context, input ListInput) ([]domain.User, err
 		}
 	}
 	sort.Slice(users, func(i, j int) bool {
-		return users[i].CreatedAt.Before(users[j].CreatedAt)
+		if !users[i].UpdatedAt.Equal(users[j].UpdatedAt) {
+			return users[i].UpdatedAt.After(users[j].UpdatedAt)
+		}
+		return users[i].CreatedAt.After(users[j].CreatedAt)
 	})
 	return users, nil
 }
@@ -147,11 +168,19 @@ func (s *Service) UpdateRole(ctx context.Context, input UpdateRoleInput) (domain
 	}
 
 	before := user
+	now := s.now().UTC()
 	user.Role = role
 	user.Version++
-	user.UpdatedAt = s.now().UTC()
+	user.UpdatedAt = now
 	if err := s.users.Save(ctx, user); err != nil {
 		return domain.User{}, err
+	}
+	if s.authUsers != nil {
+		if authUser, authErr := s.authUsers.GetByID(ctx, user.UserID); authErr == nil && authUser.UserID != "" {
+			authUser.Version = user.Version
+			authUser.UpdatedAt = now
+			_ = s.authUsers.Save(ctx, authUser)
+		}
 	}
 	if err := s.logMutation(ctx, strings.TrimSpace(input.ActorUserID), user, "user.role_updated", before); err != nil {
 		return domain.User{}, err
@@ -199,10 +228,13 @@ func (s *Service) UpdateStatus(ctx context.Context, input UpdateStatusInput) (do
 	}
 
 	authUser.Status = status
-	authUser.Version++
+	authUser.Version = user.Version
 	authUser.UpdatedAt = now
 	if err := s.authUsers.Save(ctx, authUser); err != nil {
 		return domain.User{}, err
+	}
+	if status != StatusActive {
+		s.revokeAllRefreshTokens(ctx, user.UserID, now)
 	}
 
 	if err := s.logMutation(ctx, strings.TrimSpace(input.ActorUserID), user, "user.status_updated", before); err != nil {
@@ -270,7 +302,9 @@ func (s *Service) createAccountKey(ctx context.Context, input AccountKeyInput, a
 	if err != nil || authUser.UserID == "" {
 		return AccountKeyResult{}, ErrNotFound
 	}
-	if authUser.Version != input.ExpectedVersion {
+	targetUser, userErr := s.users.GetByID(ctx, strings.TrimSpace(input.TargetUserID))
+	hasTargetUser := userErr == nil && targetUser.UserID != ""
+	if authUser.Version != input.ExpectedVersion && (!hasTargetUser || targetUser.Version != input.ExpectedVersion) {
 		return AccountKeyResult{}, ErrVersionConflict
 	}
 	if requireMissing && authUser.PublicKey != "" && authUser.KeyAlgorithm != "" && authUser.VaultKeyPath != "" {
@@ -283,13 +317,24 @@ func (s *Service) createAccountKey(ctx context.Context, input AccountKeyInput, a
 		return AccountKeyResult{}, err
 	}
 
+	now := s.now().UTC()
+	nextVersion := authUser.Version
+	if hasTargetUser && targetUser.Version > nextVersion {
+		nextVersion = targetUser.Version
+	}
+	nextVersion++
 	authUser.PublicKey = key.PublicKey
 	authUser.KeyAlgorithm = key.Algorithm
 	authUser.VaultKeyPath = key.VaultPath
-	authUser.Version++
-	authUser.UpdatedAt = s.now().UTC()
+	authUser.Version = nextVersion
+	authUser.UpdatedAt = now
 	if err := s.authUsers.Save(ctx, authUser); err != nil {
 		return AccountKeyResult{}, err
+	}
+	if hasTargetUser {
+		targetUser.Version = nextVersion
+		targetUser.UpdatedAt = now
+		_ = s.users.Save(ctx, targetUser)
 	}
 	if err := s.logAuthUserMutation(ctx, strings.TrimSpace(input.ActorUserID), authUser, action, before); err != nil {
 		return AccountKeyResult{}, err

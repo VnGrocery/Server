@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"vngrocery/internal/domain"
 	"vngrocery/internal/repository"
@@ -54,7 +55,7 @@ func HashFreshnessReport(report domain.ProductFreshnessReport) (string, error) {
 		ImageCID:       strings.TrimSpace(report.ImageCID),
 		ReviewStatus:   strings.TrimSpace(report.ReviewStatus),
 		Version:        report.Version,
-		CreatedAt:      report.CreatedAt.UTC().Format("2006-01-02T15:04:05.999999999Z07:00"),
+		CreatedAt:      report.CreatedAt.UTC().Truncate(time.Millisecond).Format(time.RFC3339Nano),
 	})
 	if err != nil {
 		return "", fmt.Errorf("failed to marshal freshness report payload: %w", err)
@@ -118,7 +119,13 @@ func (s *Service) SyncFreshnessReport(ctx context.Context, report domain.Product
 		if err == nil {
 			return report, nil
 		}
+		if strings.Contains(strings.ToLower(err.Error()), "reverted") {
+			report.ChainTxHash = ""
+		}
 		return s.markFreshnessReportRetry(report, err), err
+	}
+	if reconciled, ok := s.reconcileCommittedFreshnessReport(ctx, report); ok {
+		return reconciled, nil
 	}
 
 	commit, err := s.chain.CommitHash(ctx, freshnessRecordID(report.ReportID), report.DataHash, report.CreatedAt, report.Version)
@@ -148,6 +155,9 @@ func (s *Service) ProcessPendingFreshnessReports(ctx context.Context, limit int)
 		if syncErr != nil && updated.ReportID == "" {
 			// Prepare refused the row outright, so there is nothing safe to
 			// save: writing back a zero value would erase the report.
+			continue
+		}
+		if current, getErr := s.reports.GetByID(ctx, report.ReportID); getErr == nil && current.ReportID != "" && current.Version != report.Version {
 			continue
 		}
 		if saveErr := s.reports.Save(ctx, updated); saveErr != nil {
@@ -180,6 +190,20 @@ func (s *Service) markFreshnessReportRetry(report domain.ProductFreshnessReport,
 	report.ChainAnchorNextAttemptAt = &next
 	report.ChainAnchorLastError = compactError(cause)
 	return report
+}
+
+func (s *Service) reconcileCommittedFreshnessReport(ctx context.Context, report domain.ProductFreshnessReport) (domain.ProductFreshnessReport, bool) {
+	latest, err := s.chain.GetLatest(ctx, freshnessRecordID(report.ReportID))
+	if err != nil || !latest.IsPresent || latest.IsRevoked || latest.Version != report.Version || !sameHash(latest.DataHash, report.DataHash) {
+		return report, false
+	}
+	report.ChainAnchorStatus = ChainAnchorStatusAnchored
+	report.IntegrityStatus = IntegrityStatusAnchored
+	report.ChainAnchorTime = latest.Timestamp
+	report.ChainAnchorAttempts = 0
+	report.ChainAnchorNextAttemptAt = nil
+	report.ChainAnchorLastError = ""
+	return report, true
 }
 
 func freshnessRecordID(reportID string) string {

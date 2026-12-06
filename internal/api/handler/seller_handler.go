@@ -62,6 +62,12 @@ func (h *SellerHandler) SetBundleTokenIssuer(issuer BundleTokenIssuer) {
 }
 
 func (h *SellerHandler) Score(c *gin.Context) {
+	if h.scorer == nil {
+		c.JSON(http.StatusNotImplemented, gin.H{
+			"error": "Chấm độ tươi chạy trực tiếp bằng mô hình ONNX trên ứng dụng di động; máy chủ không sử dụng AI.",
+		})
+		return
+	}
 	fileHeader, err := c.FormFile("image")
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{

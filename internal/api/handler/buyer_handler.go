@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -57,6 +58,40 @@ func (h *BuyerHandler) Check(c *gin.Context) {
 	bundleID := c.PostForm("bundleId")
 	bundleToken := c.PostForm("bundleToken")
 	locationStatus := c.PostForm("locationStatus")
+	scoreSource := strings.TrimSpace(c.PostForm("scoreSource"))
+
+	rawScore := strings.TrimSpace(c.PostForm("actualScore"))
+	if rawScore == "" {
+		rawScore = strings.TrimSpace(c.PostForm("score"))
+	}
+	rawCategory := strings.TrimSpace(c.PostForm("actualCategory"))
+	if rawCategory == "" {
+		rawCategory = strings.TrimSpace(c.PostForm("category"))
+	}
+	rawConfidence := strings.TrimSpace(c.PostForm("actualConfidence"))
+	if rawConfidence == "" {
+		rawConfidence = strings.TrimSpace(c.PostForm("confidence"))
+	}
+
+	var hasClientScore bool
+	var clientScore, clientConfidence float64
+	if rawScore != "" {
+		parsedScore, err := strconv.ParseFloat(rawScore, 64)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "actualScore must be a valid number"})
+			return
+		}
+		clientScore = parsedScore
+		hasClientScore = true
+		if rawConfidence != "" {
+			parsedConf, err := strconv.ParseFloat(rawConfidence, 64)
+			if err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "actualConfidence must be a valid number"})
+				return
+			}
+			clientConfidence = parsedConf
+		}
+	}
 
 	fileHeader, err := c.FormFile("image")
 	if err != nil {
@@ -75,26 +110,31 @@ func (h *BuyerHandler) Check(c *gin.Context) {
 		return
 	}
 
-	imageCID := ""
-	imageURL := ""
+	var uploadFn func(ctx context.Context) (string, string, error)
 	if h.uploader != nil {
-		uploaded, err := h.uploader.AddBytes(c.Request.Context(), upload.filename, upload.data)
-		if err == nil {
-			imageCID = uploaded.CID
-			imageURL = uploaded.GatewayURL
+		uploadFn = func(ctx context.Context) (string, string, error) {
+			uploaded, err := h.uploader.AddBytes(ctx, upload.filename, upload.data)
+			if err != nil {
+				return "", "", err
+			}
+			return uploaded.CID, uploaded.GatewayURL, nil
 		}
 	}
 
 	result, err := h.checker.Check(c.Request.Context(), buyerservice.CheckInput{
-		PledgeID:       pledgeID,
-		BundleID:       bundleID,
-		BundleToken:    bundleToken,
-		LocationStatus: locationStatus,
-		BuyerUserID:    principal.UserID,
-		ClientIP:       strings.TrimSpace(c.ClientIP()),
-		ImageHash:      sha256Hex(upload.data),
-		ImageCID:       imageCID,
-		ImageURL:       imageURL,
+		PledgeID:         pledgeID,
+		BundleID:         bundleID,
+		BundleToken:      bundleToken,
+		LocationStatus:   locationStatus,
+		BuyerUserID:      principal.UserID,
+		ClientIP:         strings.TrimSpace(c.ClientIP()),
+		ImageHash:        sha256Hex(upload.data),
+		HasClientScore:   hasClientScore,
+		ClientScore:      clientScore,
+		ClientCategory:   rawCategory,
+		ClientConfidence: clientConfidence,
+		ScoreSource:      scoreSource,
+		UploadImage:      uploadFn,
 		Image: visionservice.ImageInput{
 			Filename: upload.filename,
 			Size:     int64(len(upload.data)),

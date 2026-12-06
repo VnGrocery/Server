@@ -143,6 +143,9 @@ func (c *Client) SignAccountEvent(ctx context.Context, vaultPath string, message
 	if err != nil {
 		return "", fmt.Errorf("failed to decode private key: %w", err)
 	}
+	if len(privateKeyBytes) != ed25519.PrivateKeySize {
+		return "", fmt.Errorf("invalid ed25519 private key length: got %d, want %d", len(privateKeyBytes), ed25519.PrivateKeySize)
+	}
 	signature := ed25519.Sign(ed25519.PrivateKey(privateKeyBytes), message)
 	return base64.StdEncoding.EncodeToString(signature), nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 
 	"vngrocery/internal/domain"
 	"vngrocery/internal/repository"
@@ -29,67 +30,55 @@ func (r *ShopRepository) Save(ctx context.Context, shop domain.Shop) error {
 		return nil
 	}
 	if err := r.cache.BumpVersion(ctx, shopNamespace); err != nil {
-		return fmt.Errorf("saved shop but failed to invalidate cache: %w", err)
+		log.Printf("[warn] cache bump failed for %s (fail-open): %v", shopNamespace, err)
 	}
 	return nil
 }
 
 func (r *ShopRepository) GetByID(ctx context.Context, shopID string) (domain.Shop, error) {
-	if cachepkg.ShouldBypass(ctx) {
+	if cachepkg.ShouldBypass(ctx) || !r.cacheEnabled() {
 		return r.base.GetByID(ctx, shopID)
 	}
 	version, key, err := r.keyWithVersion(ctx, "id:"+shopID)
-	if err != nil {
-		return domain.Shop{}, err
-	}
-	var cached domain.Shop
-	if hit, err := r.cache.GetJSON(ctx, key, &cached); err != nil {
-		return domain.Shop{}, err
-	} else if hit {
-		return cached, nil
+	if err == nil {
+		var cached domain.Shop
+		if hit, getErr := r.cache.GetJSON(ctx, key, &cached); getErr == nil && hit {
+			return cached, nil
+		}
 	}
 
 	shop, err := r.base.GetByID(ctx, shopID)
 	if err != nil {
 		return domain.Shop{}, err
 	}
-	if !r.cacheEnabled() {
-		return shop, nil
-	}
-	if err := r.cache.SetJSON(ctx, r.cache.BuildKey(shopNamespace, version, "id:"+shopID), shop); err != nil {
-		return domain.Shop{}, err
+	if key != "" {
+		_ = r.cache.SetJSON(ctx, r.cache.BuildKey(shopNamespace, version, "id:"+shopID), shop)
 	}
 	return shop, nil
 }
 
 func (r *ShopRepository) List(ctx context.Context, filter repository.ShopListFilter) ([]domain.Shop, error) {
-	if cachepkg.ShouldBypass(ctx) {
+	if cachepkg.ShouldBypass(ctx) || !r.cacheEnabled() {
 		return r.base.List(ctx, filter)
 	}
 	suffix, err := buildSuffix(filter)
 	if err != nil {
-		return nil, err
+		return r.base.List(ctx, filter)
 	}
 	version, key, err := r.keyWithVersion(ctx, "list:"+suffix)
-	if err != nil {
-		return nil, err
-	}
-	var cached []domain.Shop
-	if hit, err := r.cache.GetJSON(ctx, key, &cached); err != nil {
-		return nil, err
-	} else if hit {
-		return cached, nil
+	if err == nil {
+		var cached []domain.Shop
+		if hit, getErr := r.cache.GetJSON(ctx, key, &cached); getErr == nil && hit {
+			return cached, nil
+		}
 	}
 
 	items, err := r.base.List(ctx, filter)
 	if err != nil {
 		return nil, err
 	}
-	if !r.cacheEnabled() {
-		return items, nil
-	}
-	if err := r.cache.SetJSON(ctx, r.cache.BuildKey(shopNamespace, version, "list:"+suffix), items); err != nil {
-		return nil, err
+	if key != "" {
+		_ = r.cache.SetJSON(ctx, r.cache.BuildKey(shopNamespace, version, "list:"+suffix), items)
 	}
 	return items, nil
 }

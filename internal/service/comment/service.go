@@ -53,6 +53,7 @@ type Service struct {
 	shops    repository.ShopRepository
 	products repository.ProductRepository
 	checks   repository.BuyerCheckRepository
+	reports  repository.ProductFreshnessReportRepository
 	users    repository.UserRepository
 	audit    AuditLogger
 	notifier notificationsvc.Notifier
@@ -81,6 +82,12 @@ func NewService(
 // SetNotifier is optional: nil means the server runs without notifications.
 func (s *Service) SetNotifier(notifier notificationsvc.Notifier) {
 	s.notifier = notifier
+}
+
+// SetFreshnessReportRepository lets a product freshness check submitted on the
+// product page also unlock commenting, unifying the two freshness flows.
+func (s *Service) SetFreshnessReportRepository(reports repository.ProductFreshnessReportRepository) {
+	s.reports = reports
 }
 
 // WithClock replaces the clock, so tests can pin timestamps.
@@ -432,10 +439,19 @@ func (s *Service) Moderate(ctx context.Context, input ModerateInput) (domain.Pro
 	}); err != nil {
 		return domain.ProductComment{}, err
 	}
+	commentStatusLabel := "đã được cập nhật"
+	switch comment.Status {
+	case StatusApproved:
+		commentStatusLabel = "đã được duyệt hiển thị"
+	case StatusRejected:
+		commentStatusLabel = "đã bị ẩn bởi cửa hàng"
+	case StatusPending:
+		commentStatusLabel = "đang chờ duyệt"
+	}
 	notificationsvc.Notify(ctx, s.notifier, notificationsvc.CreateInput{
 		UserID:       comment.AuthorUserID,
 		Kind:         domain.NotificationCommentModerated,
-		Title:        fmt.Sprintf("Bình luận của bạn: %s", comment.Status),
+		Title:        "Bình luận của bạn " + commentStatusLabel,
 		Body:         reason,
 		ResourceType: "product_comment",
 		ResourceID:   comment.CommentID,
@@ -560,11 +576,36 @@ func (s *Service) latestCheck(ctx context.Context, shopID, productID, buyerUserI
 	if err != nil {
 		return domain.BuyerCheck{}, err
 	}
-	if len(checks) == 0 {
-		return domain.BuyerCheck{}, nil
+	for _, item := range checks {
+		status := strings.ToLower(strings.TrimSpace(item.Status))
+		if status == "" || status == "completed" {
+			// The repository sorts newest first; only completed checks unlock comments.
+			return item, nil
+		}
 	}
-	// The repository sorts newest first.
-	return checks[0], nil
+	// Fall back to a verified freshness report filed by this buyer on the same
+	// product so both camera check-in paths unlock commenting consistently.
+	if s.reports != nil {
+		reports, repErr := s.reports.ListByReporterUserID(ctx, buyerUserID)
+		if repErr == nil {
+			for _, rep := range reports {
+				reviewStatus := strings.ToLower(strings.TrimSpace(rep.ReviewStatus))
+				if rep.ShopID == shopID && rep.ProductID == productID && rep.Status == "active" && (reviewStatus == "" || reviewStatus == domain.FreshnessReviewVerified) {
+					verdict := "trusted"
+					if rep.Score < 5.0 {
+						verdict = "warning"
+					}
+					return domain.BuyerCheck{
+						CheckID:   "report:" + rep.ReportID,
+						ShopID:    shopID,
+						ProductID: productID,
+						Verdict:   verdict,
+					}, nil
+				}
+			}
+		}
+	}
+	return domain.BuyerCheck{}, nil
 }
 
 func (s *Service) byAuthor(ctx context.Context, shopID, productID, authorID string) (domain.ProductComment, error) {

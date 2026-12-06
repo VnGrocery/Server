@@ -134,6 +134,10 @@ func (h *EventLogHandler) VerifyEvent(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	if !canVerifyResource(c, result.ResourceType, result.ResourceID) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		return
+	}
 
 	c.JSON(http.StatusOK, dto.EventVerificationResponse{
 		EventID:              result.EventID,
@@ -150,9 +154,15 @@ func (h *EventLogHandler) VerifyEvent(c *gin.Context) {
 }
 
 func (h *EventLogHandler) VerifyResource(c *gin.Context) {
+	resourceType := strings.TrimSpace(c.Query("resourceType"))
+	resourceID := strings.TrimSpace(c.Query("resourceId"))
+	if !canVerifyResource(c, resourceType, resourceID) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
+		return
+	}
 	result, err := h.events.VerifyResource(c.Request.Context(), auditsvc.VerifyResourceInput{
-		ResourceType: c.Query("resourceType"),
-		ResourceID:   c.Query("resourceId"),
+		ResourceType: resourceType,
+		ResourceID:   resourceID,
 	})
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -182,6 +192,23 @@ func (h *EventLogHandler) VerifyResource(c *gin.Context) {
 		Verified:     result.Verified,
 		Events:       events,
 	})
+}
+
+func canVerifyResource(c *gin.Context, resourceType, resourceID string) bool {
+	principal, ok := middleware.GetPrincipal(c)
+	switch strings.ToLower(strings.TrimSpace(resourceType)) {
+	case "account", "user":
+		if !ok {
+			return false
+		}
+		return strings.EqualFold(strings.TrimSpace(principal.Role), "admin") ||
+			strings.TrimSpace(resourceID) == strings.TrimSpace(principal.UserID)
+	case "buyer_check":
+		return ok && strings.EqualFold(strings.TrimSpace(principal.Role), "admin")
+	default:
+		// Public transparency resources (shop, product, pledge, product_freshness_report, etc.)
+		return true
+	}
 }
 
 func parseOptionalPositiveInt(raw, field string) (int, error) {

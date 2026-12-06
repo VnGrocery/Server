@@ -2,7 +2,7 @@ package cache
 
 import (
 	"context"
-	"fmt"
+	"log"
 
 	"vngrocery/internal/domain"
 	"vngrocery/internal/repository"
@@ -28,96 +28,61 @@ func (r *EventLogRepository) Save(ctx context.Context, event domain.EventLog) er
 		return nil
 	}
 	if err := r.cache.BumpVersion(ctx, eventLogNamespace); err != nil {
-		return fmt.Errorf("saved event log but failed to invalidate cache: %w", err)
+		log.Printf("[warn] cache bump failed for %s (fail-open): %v", eventLogNamespace, err)
 	}
 	return nil
 }
 
 func (r *EventLogRepository) GetByID(ctx context.Context, eventID string) (domain.EventLog, error) {
-	if cachepkg.ShouldBypass(ctx) {
+	if cachepkg.ShouldBypass(ctx) || !r.cacheEnabled() {
 		return r.base.GetByID(ctx, eventID)
 	}
 	version, key, err := r.keyWithVersion(ctx, "id:"+eventID)
-	if err != nil {
-		return domain.EventLog{}, err
-	}
-	var cached domain.EventLog
-	if hit, err := r.cache.GetJSON(ctx, key, &cached); err != nil {
-		return domain.EventLog{}, err
-	} else if hit {
-		return cached, nil
+	if err == nil {
+		var cached domain.EventLog
+		if hit, getErr := r.cache.GetJSON(ctx, key, &cached); getErr == nil && hit {
+			return cached, nil
+		}
 	}
 
 	item, err := r.base.GetByID(ctx, eventID)
 	if err != nil {
 		return domain.EventLog{}, err
 	}
-	if !r.cacheEnabled() {
-		return item, nil
-	}
-	if err := r.cache.SetJSON(ctx, r.cache.BuildKey(eventLogNamespace, version, "id:"+eventID), item); err != nil {
-		return domain.EventLog{}, err
+	if key != "" {
+		_ = r.cache.SetJSON(ctx, r.cache.BuildKey(eventLogNamespace, version, "id:"+eventID), item)
 	}
 	return item, nil
 }
 
+// GetLatestByResource always bypasses cache so concurrent signed audit chain
+// writes never read a stale chain head and fork the hash sequence.
 func (r *EventLogRepository) GetLatestByResource(ctx context.Context, resourceType, resourceID string) (domain.EventLog, error) {
-	if cachepkg.ShouldBypass(ctx) {
-		return r.base.GetLatestByResource(ctx, resourceType, resourceID)
-	}
-	suffix := "latest:" + resourceType + ":" + resourceID
-	version, key, err := r.keyWithVersion(ctx, suffix)
-	if err != nil {
-		return domain.EventLog{}, err
-	}
-	var cached domain.EventLog
-	if hit, err := r.cache.GetJSON(ctx, key, &cached); err != nil {
-		return domain.EventLog{}, err
-	} else if hit {
-		return cached, nil
-	}
-
-	item, err := r.base.GetLatestByResource(ctx, resourceType, resourceID)
-	if err != nil {
-		return domain.EventLog{}, err
-	}
-	if !r.cacheEnabled() {
-		return item, nil
-	}
-	if err := r.cache.SetJSON(ctx, r.cache.BuildKey(eventLogNamespace, version, suffix), item); err != nil {
-		return domain.EventLog{}, err
-	}
-	return item, nil
+	return r.base.GetLatestByResource(ctx, resourceType, resourceID)
 }
 
 func (r *EventLogRepository) List(ctx context.Context, filter repository.EventLogListFilter) ([]domain.EventLog, error) {
-	if cachepkg.ShouldBypass(ctx) {
+	if cachepkg.ShouldBypass(ctx) || !r.cacheEnabled() {
 		return r.base.List(ctx, filter)
 	}
 	suffix, err := buildSuffix(filter)
 	if err != nil {
-		return nil, err
+		return r.base.List(ctx, filter)
 	}
 	version, key, err := r.keyWithVersion(ctx, "list:"+suffix)
-	if err != nil {
-		return nil, err
-	}
-	var cached []domain.EventLog
-	if hit, err := r.cache.GetJSON(ctx, key, &cached); err != nil {
-		return nil, err
-	} else if hit {
-		return cached, nil
+	if err == nil {
+		var cached []domain.EventLog
+		if hit, getErr := r.cache.GetJSON(ctx, key, &cached); getErr == nil && hit {
+			return cached, nil
+		}
 	}
 
 	items, err := r.base.List(ctx, filter)
 	if err != nil {
 		return nil, err
 	}
-	if !r.cacheEnabled() {
-		return items, nil
-	}
-	if err := r.cache.SetJSON(ctx, r.cache.BuildKey(eventLogNamespace, version, "list:"+suffix), items); err != nil {
-		return nil, err
+	if key != "" {
+		_ = r.cache.SetJSON(ctx, r.cache.BuildKey(eventLogNamespace, version, "list:"+suffix), items)
 	}
 	return items, nil
 }

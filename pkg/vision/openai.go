@@ -121,12 +121,13 @@ func (c *OpenAIClient) ScoreImage(ctx context.Context, image visionservice.Image
 		return visionservice.ScoreResult{}, fmt.Errorf("failed to decode OpenAI response: %w", err)
 	}
 
-	if strings.TrimSpace(parsed.OutputText) == "" {
+	outputText := parsed.extractOutputText()
+	if strings.TrimSpace(outputText) == "" {
 		return visionservice.ScoreResult{}, errors.New("OpenAI response did not contain output_text")
 	}
 
 	var result visionservice.ScoreResult
-	if err := json.Unmarshal([]byte(parsed.OutputText), &result); err != nil {
+	if err := json.Unmarshal([]byte(outputText), &result); err != nil {
 		return visionservice.ScoreResult{}, fmt.Errorf("failed to decode structured OpenAI output: %w", err)
 	}
 
@@ -139,7 +140,7 @@ func dataURL(contentType string, data []byte) string {
 
 const sellerScoringInstruction = "You are a grocery freshness and quality assessor. Analyze the uploaded product or produce image and return JSON only. " +
 	"Estimate visible item freshness and quality on a 0 to 10 scale, where higher means fresher, less damaged, safer-looking, and more consistent with what a buyer should expect today. " +
-	"Set category to a short snake_case label that best describes the observed item type or freshness condition, such as fresh_leafy_greens, bruised_fruit, stale_fish, or mixed_produce. " +
+	"Set category to one of these exact canonical snake_case values: vegetables, fruit, meat, seafood, fresh_produce, dairy, dry_goods, other (or not_food if the image does not show food). " +
 	"Set confidence to a value between 0 and 1."
 
 type openAIResponseRequest struct {
@@ -173,7 +174,27 @@ type openAIFormat struct {
 }
 
 type openAIResponse struct {
-	OutputText string `json:"output_text"`
+	OutputText string             `json:"output_text"`
+	Output     []openAIOutputItem `json:"output"`
+}
+
+type openAIOutputItem struct {
+	Type    string              `json:"type"`
+	Content []openAIContentItem `json:"content"`
+}
+
+func (r openAIResponse) extractOutputText() string {
+	if text := strings.TrimSpace(r.OutputText); text != "" {
+		return text
+	}
+	for _, item := range r.Output {
+		for _, content := range item.Content {
+			if (content.Type == "output_text" || content.Type == "text") && strings.TrimSpace(content.Text) != "" {
+				return strings.TrimSpace(content.Text)
+			}
+		}
+	}
+	return ""
 }
 
 // providerErrorFor maps an OpenAI HTTP status onto the vision service's own

@@ -24,13 +24,10 @@ func NewRecommendationHandler(recommendations RecommendationService) *Recommenda
 	return &RecommendationHandler{recommendations: recommendations}
 }
 
-// List returns suggestions for the signed-in reader.
+// List returns suggestions for the reader (personalised when signed in,
+// popular & nearby when browsing as a guest).
 func (h *RecommendationHandler) List(c *gin.Context) {
-	principal, ok := middleware.GetPrincipal(c)
-	if !ok {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "authenticated principal was not found in request context"})
-		return
-	}
+	principal, _ := middleware.GetPrincipal(c)
 
 	near, err := parseNearQuery(c.Query("lat"), c.Query("lng"), c.Query("radiusKm"))
 	if err != nil {
@@ -63,6 +60,7 @@ func (h *RecommendationHandler) List(c *gin.Context) {
 			Name:       item.Product.Name,
 			Category:   item.Product.Category,
 			Price:      item.Product.Price,
+			Unit:       item.Product.Unit,
 			Currency:   item.Product.Currency,
 			ImageURLs:  item.Product.ImageURLs,
 			Score:      item.Score,

@@ -31,11 +31,7 @@ func NewCommentHandler(comments CommentService) *CommentHandler {
 }
 
 func (h *CommentHandler) List(c *gin.Context) {
-	principal, ok := middleware.GetPrincipal(c)
-	if !ok {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "authenticated principal was not found in request context"})
-		return
-	}
+	principal, _ := middleware.GetPrincipal(c)
 	views, summary, err := h.comments.List(c.Request.Context(), commentsvc.ListInput{
 		ShopID:      c.Param("shopId"),
 		ProductID:   c.Param("productId"),

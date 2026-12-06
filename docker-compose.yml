@@ -59,7 +59,7 @@ services:
       - vngrocery_app
     restart: unless-stopped
 
-  # The admin console (../Website), built by its own Dockerfile and served as
+  # The admin console (../admin), built by its own Dockerfile and served as
   # static files by nginx. It is in this stack so one `./scripts/vng up` brings
   # up everything a demo needs instead of a second compose project nobody
   # remembers to start.
@@ -71,7 +71,7 @@ services:
   # than the API means setting the base URL on the console's own login screen.
   web:
     build:
-      context: ../Website
+      context: ../admin
       dockerfile: Dockerfile
     container_name: vngrocery-web
     ports:

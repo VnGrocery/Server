@@ -84,6 +84,7 @@ type UpsertProductRequest struct {
 	FreshnessNote   string          `json:"freshnessNote"`
 	FreshnessScore  float64         `json:"freshnessScore"`
 	Price           float64         `json:"price"`
+	Unit            string          `json:"unit,omitempty"`
 	Currency        string          `json:"currency"`
 	Status          string          `json:"status"`
 }
@@ -115,6 +116,7 @@ type ProductResponse struct {
 	FreshnessNote     string          `json:"freshnessNote"`
 	FreshnessScore    float64         `json:"freshnessScore"`
 	Price             float64         `json:"price"`
+	Unit              string          `json:"unit,omitempty"`
 	Currency          string          `json:"currency"`
 	Status            string          `json:"status"`
 	Version           int             `json:"version"`

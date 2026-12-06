@@ -6,10 +6,12 @@
 services:
   api:
     environment:
+      APP_ENV: production
+      AI_PROVIDER: none
       VAULT_ENABLED: "true"
       VAULT_TOKEN: ${VAULT_TOKEN:?VAULT_TOKEN is required in prod - dev root token is not used here}
       IPFS_ENABLED: "true"
-      RATE_LIMIT_BACKEND: firestore
+      RATE_LIMIT_BACKEND: memory
       RATE_LIMIT_COLLECTION: rate_limits
       CACHE_BACKEND: redis
       CACHE_PREFIX: "vngrocery:cache:"

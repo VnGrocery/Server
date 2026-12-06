@@ -1,16 +1,24 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"vngrocery/internal/api/dto"
 )
 
+type ImageFetcher interface {
+	FetchBytes(ctx context.Context, cid string, maxBytes int64) ([]byte, error)
+}
+
 type MediaHandler struct {
 	uploader  ImageUploader
+	fetcher   ImageFetcher
 	uploadCfg mediaUploadConfig
 	clipCfg   clipUploadConfig
 }
@@ -27,6 +35,55 @@ func NewMediaHandler(uploader ImageUploader, uploadCfg mediaUploadConfig) *Media
 // the phone-recordable formats when this is never called.
 func (h *MediaHandler) SetClipUploadConfig(cfg clipUploadConfig) {
 	h.clipCfg = cfg
+}
+
+func (h *MediaHandler) SetFetcher(fetcher ImageFetcher) {
+	h.fetcher = fetcher
+}
+
+// ServeIPFS proxies IPFS blobs through the API origin so mobile devices,
+// emulators, and the admin web console can render images/clips/certificates
+// without requiring direct reachability to port 8080.
+func (h *MediaHandler) ServeIPFS(c *gin.Context) {
+	if h.fetcher == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "IPFS gateway is not configured"})
+		return
+	}
+	cid := strings.TrimSpace(c.Param("cid"))
+	if cid == "" || strings.ContainsAny(cid, "/\\..") {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid cid"})
+		return
+	}
+	maxBytes := h.clipCfg.maxClipBytes
+	if maxBytes < 50<<20 {
+		maxBytes = 50 << 20
+	}
+	data, err := h.fetcher.FetchBytes(c.Request.Context(), cid, maxBytes)
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": "could not fetch media from IPFS"})
+		return
+	}
+	contentType := sanitizeMediaContentType(http.DetectContentType(data))
+	c.Header("Content-Type", contentType)
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
+	c.Header("Cache-Control", "public, max-age=31536000, immutable")
+	if contentType == "application/octet-stream" {
+		c.Header("Content-Disposition", `attachment; filename="`+cid+`"`)
+	}
+	http.ServeContent(c.Writer, c.Request, cid, time.Time{}, bytes.NewReader(data))
+}
+
+func sanitizeMediaContentType(detected string) string {
+	mimeType := strings.ToLower(strings.TrimSpace(strings.Split(detected, ";")[0]))
+	switch mimeType {
+	case "image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf":
+		return mimeType
+	}
+	if strings.HasPrefix(mimeType, "video/") || strings.HasPrefix(mimeType, "audio/") {
+		return mimeType
+	}
+	return "application/octet-stream"
 }
 
 func (h *MediaHandler) UploadImage(c *gin.Context) {

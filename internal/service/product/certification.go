@@ -121,11 +121,14 @@ func normalizeCertifications(inputs []CertificationInput, existing []domain.Cert
 // certificationReviewInvalidated reports whether the edit changed something a
 // reviewer had to read to reach their verdict.
 func certificationReviewInvalidated(before, after domain.Certification) bool {
+	nameChangedOnOther := (before.Kind == domain.CertKindOther || after.Kind == domain.CertKindOther) && before.Name != after.Name
 	return before.Kind != after.Kind ||
+		nameChangedOnOther ||
 		before.Issuer != after.Issuer ||
 		before.CertificateNo != after.CertificateNo ||
 		before.OCOPStars != after.OCOPStars ||
 		before.DocumentCID != after.DocumentCID ||
+		!sameTime(before.IssuedAt, after.IssuedAt) ||
 		!sameTime(before.ExpiresAt, after.ExpiresAt)
 }
 
@@ -256,12 +259,25 @@ func (s *Service) ReviewCertification(ctx context.Context, input ReviewCertifica
 	notificationsvc.Notify(ctx, s.notifier, notificationsvc.CreateInput{
 		UserID:       existing.OwnerUserID,
 		Kind:         domain.NotificationCertificationReviewed,
-		Title:        fmt.Sprintf("Chứng nhận %q của sản phẩm %q: %s", certifications[index].Kind, existing.Name, status),
+		Title:        fmt.Sprintf("Chứng nhận %q của sản phẩm %q: %s", certifications[index].Kind, existing.Name, vietnameseCertStatus(status)),
 		Body:         note,
 		ResourceType: "product",
 		ResourceID:   existing.ProductID,
 	})
 	return existing, nil
+}
+
+func vietnameseCertStatus(status string) string {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case domain.CertStatusVerified:
+		return "đã được xác minh"
+	case domain.CertStatusRejected:
+		return "không được duyệt"
+	case domain.CertStatusPending:
+		return "đang chờ xem xét"
+	default:
+		return "đã được cập nhật"
+	}
 }
 
 func validateCertStatus(status string) (string, error) {

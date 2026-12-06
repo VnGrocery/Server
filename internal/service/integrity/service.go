@@ -142,6 +142,9 @@ type shopHashPayload struct {
 	Name        string    `json:"name"`
 	Description string    `json:"description"`
 	Address     string    `json:"address"`
+	Phone       string    `json:"phone,omitempty"`
+	Zalo        string    `json:"zalo,omitempty"`
+	OpenHours   string    `json:"openHours,omitempty"`
 	Latitude    float64   `json:"latitude"`
 	Longitude   float64   `json:"longitude"`
 	Status      string    `json:"status"`
@@ -219,6 +222,9 @@ func (s *Service) SyncPledge(ctx context.Context, pledge domain.Pledge) (domain.
 		if err == nil {
 			return pledge, nil
 		}
+		if strings.Contains(strings.ToLower(err.Error()), "reverted") {
+			pledge.ChainTxHash = ""
+		}
 		return s.markPledgeRetry(pledge, err), err
 	}
 	if reconciled, ok := s.reconcileCommittedPledge(ctx, pledge); ok {
@@ -294,6 +300,9 @@ func (s *Service) SyncShop(ctx context.Context, shop domain.Shop) (domain.Shop, 
 		if err == nil {
 			return shop, nil
 		}
+		if strings.Contains(strings.ToLower(err.Error()), "reverted") {
+			shop.ChainTxHash = ""
+		}
 		return s.markShopRetry(shop, err), err
 	}
 	if reconciled, ok := s.reconcileCommittedShop(ctx, shop); ok {
@@ -326,6 +335,9 @@ func (s *Service) ProcessPendingPledges(ctx context.Context, limit int) error {
 
 	for _, pledge := range pledges {
 		updated, err := s.SyncPledge(ctx, pledge)
+		if current, getErr := s.pledges.GetByID(ctx, pledge.PledgeID); getErr == nil && current.PledgeID != "" && current.Version != pledge.Version {
+			continue
+		}
 		if err != nil {
 			if saveErr := s.pledges.Save(ctx, updated); saveErr != nil {
 				return saveErr
@@ -360,6 +372,9 @@ func (s *Service) ProcessPendingShops(ctx context.Context, limit int) error {
 			continue
 		}
 		updated, err := s.SyncShop(ctx, shop)
+		if current, getErr := s.shops.GetByID(ctx, shop.ShopID); getErr == nil && current.ShopID != "" && current.Version != shop.Version {
+			continue
+		}
 		if err != nil {
 			if saveErr := s.shops.Save(ctx, updated); saveErr != nil {
 				return saveErr
@@ -388,6 +403,11 @@ func (s *Service) VerifyAnchoredPledges(ctx context.Context, limit int) error {
 	}
 
 	for _, pledge := range pledges {
+		// Skip pledges already recorded as mismatch or revoked so a broken
+		// record does not flood event_logs and alert webhooks on every tick.
+		if pledge.IntegrityStatus == IntegrityStatusMismatchDetected || pledge.IntegrityStatus == IntegrityStatusRevoked {
+			continue
+		}
 		ok, latest, err := s.verifyPledge(ctx, pledge)
 		if err != nil {
 			continue
@@ -400,11 +420,13 @@ func (s *Service) VerifyAnchoredPledges(ctx context.Context, limit int) error {
 		}
 
 		before := pledge
+		detectedAt := s.now().UTC()
 		pledge.IntegrityStatus = IntegrityStatusMismatchDetected
 		if latest.IsRevoked {
 			pledge.IntegrityStatus = IntegrityStatusRevoked
 		}
-		pledge.UpdatedAt = s.now().UTC()
+		// Never mutate pledge.UpdatedAt here: UpdatedAt is part of pledgeHashPayload
+		// and must remain the original commit timestamp.
 		if err := s.pledges.Save(ctx, pledge); err != nil {
 			return err
 		}
@@ -430,7 +452,7 @@ func (s *Service) VerifyAnchoredPledges(ctx context.Context, limit int) error {
 				DataHash:         pledge.DataHash,
 				ChainTxHash:      pledge.ChainTxHash,
 				IntegrityStatus:  pledge.IntegrityStatus,
-				DetectedAt:       pledge.UpdatedAt,
+				DetectedAt:       detectedAt,
 				OnChainDataHash:  latest.DataHash,
 				OnChainVersion:   latest.Version,
 				OnChainTimestamp: latest.Timestamp,
@@ -462,6 +484,7 @@ func (s *Service) GetPledgeIntegrity(ctx context.Context, pledge domain.Pledge) 
 
 	ok, latest, err := s.verifyPledge(ctx, pledge)
 	if err != nil {
+		view.MismatchReason = "chain_unreachable"
 		return view, nil
 	}
 	view.OnChainMatch = ok
@@ -470,6 +493,10 @@ func (s *Service) GetPledgeIntegrity(ctx context.Context, pledge domain.Pledge) 
 	view.OnChainTimestamp = latest.Timestamp
 	view.OnChainPresent = latest.IsPresent
 	view.MismatchReason = mismatchReason(pledge, latest, ok)
+	if !ok && latest.IsPresent && !latest.IsRevoked {
+		view.IntegrityStatus = IntegrityStatusMismatchDetected
+		view.CanReanchor = true
+	}
 	return view, nil
 }
 
@@ -502,8 +529,9 @@ func HashPledge(pledge domain.Pledge) (string, error) {
 		ImageHash:       strings.TrimSpace(pledge.ImageHash),
 		ImageCID:        strings.TrimSpace(pledge.ImageCID),
 		Note:            strings.TrimSpace(pledge.Note),
-		CreatedAt:       pledge.CreatedAt.UTC(),
-		UpdatedAt:       pledge.UpdatedAt.UTC(),
+		// Truncate to millisecond precision to match MongoDB BSON DateTime storage.
+		CreatedAt:       pledge.CreatedAt.UTC().Truncate(time.Millisecond),
+		UpdatedAt:       pledge.UpdatedAt.UTC().Truncate(time.Millisecond),
 	}
 
 	raw, err := json.Marshal(payload)
@@ -521,12 +549,15 @@ func HashShop(shop domain.Shop) (string, error) {
 		Name:        strings.TrimSpace(shop.Name),
 		Description: strings.TrimSpace(shop.Description),
 		Address:     strings.TrimSpace(shop.Address),
+		Phone:       strings.TrimSpace(shop.Phone),
+		Zalo:        strings.TrimSpace(shop.Zalo),
+		OpenHours:   strings.TrimSpace(shop.OpenHours),
 		Latitude:    shop.Latitude,
 		Longitude:   shop.Longitude,
 		Status:      strings.TrimSpace(shop.Status),
 		Version:     shop.Version,
-		CreatedAt:   shop.CreatedAt.UTC(),
-		UpdatedAt:   shop.UpdatedAt.UTC(),
+		CreatedAt:   shop.CreatedAt.UTC().Truncate(time.Millisecond),
+		UpdatedAt:   shop.UpdatedAt.UTC().Truncate(time.Millisecond),
 	}
 
 	raw, err := json.Marshal(payload)
@@ -548,7 +579,11 @@ func (s *Service) verifyPledge(ctx context.Context, pledge domain.Pledge) (bool,
 	if latest.IsRevoked {
 		return false, latest, nil
 	}
-	ok := strings.EqualFold(strings.TrimSpace(strings.TrimPrefix(pledge.DataHash, "0x")), strings.TrimSpace(strings.TrimPrefix(latest.DataHash, "0x")))
+	computedHash, err := HashPledge(pledge)
+	if err != nil {
+		return false, latest, err
+	}
+	ok := sameHash(computedHash, pledge.DataHash) && sameHash(computedHash, latest.DataHash)
 	return ok, latest, nil
 }
 
@@ -610,6 +645,9 @@ func (s *Service) syncPledgeRevoke(ctx context.Context, pledge domain.Pledge) (d
 		}
 		if err == nil {
 			return pledge, nil
+		}
+		if strings.Contains(strings.ToLower(err.Error()), "reverted") {
+			pledge.ChainTxHash = ""
 		}
 		return s.markPledgeRetry(pledge, err), err
 	}
@@ -768,7 +806,10 @@ func mismatchReason(pledge domain.Pledge, latest LatestRecord, matched bool) str
 	if latest.IsRevoked {
 		return "revoked_on_chain"
 	}
-	if !strings.EqualFold(strings.TrimSpace(pledge.DataHash), strings.TrimSpace(latest.DataHash)) {
+	if computed, err := HashPledge(pledge); err == nil && !sameHash(computed, pledge.DataHash) {
+		return "record_tampered"
+	}
+	if !sameHash(pledge.DataHash, latest.DataHash) {
 		return "data_hash_mismatch"
 	}
 	if latest.Version != pledge.Version {

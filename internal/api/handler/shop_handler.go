@@ -61,6 +61,9 @@ func (h *ShopHandler) Create(c *gin.Context) {
 		Name:        request.Name,
 		Description: request.Description,
 		Address:     request.Address,
+		Phone:       request.Phone,
+		Zalo:        request.Zalo,
+		OpenHours:   request.OpenHours,
 		Latitude:    request.Latitude,
 		Longitude:   request.Longitude,
 	})
@@ -114,6 +117,9 @@ func (h *ShopHandler) Update(c *gin.Context) {
 		Name:            request.Name,
 		Description:     request.Description,
 		Address:         request.Address,
+		Phone:           request.Phone,
+		Zalo:            request.Zalo,
+		OpenHours:       request.OpenHours,
 		Latitude:        request.Latitude,
 		Longitude:       request.Longitude,
 
@@ -177,6 +183,14 @@ func (h *ShopHandler) Moderate(c *gin.Context) {
 	if err != nil {
 		h.writeError(c, err)
 		return
+	}
+	if adminReader, ok := h.shops.(interface {
+		AdminGetByID(ctx context.Context, actorUserID, shopID string) (shopsvc.ShopView, error)
+	}); ok {
+		if view, viewErr := adminReader.AdminGetByID(c.Request.Context(), principal.UserID, shop.ShopID); viewErr == nil {
+			c.JSON(http.StatusOK, toShopResponse(view))
+			return
+		}
 	}
 
 	c.JSON(http.StatusOK, toShopResponse(shopsvc.ShopView{Shop: shop}))
@@ -269,6 +283,27 @@ func (h *ShopHandler) GetByID(c *gin.Context) {
 		return
 	}
 
+	c.JSON(http.StatusOK, toShopResponse(shop))
+}
+
+func (h *ShopHandler) AdminGetByID(c *gin.Context) {
+	principal, ok := middleware.GetPrincipal(c)
+	if !ok {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "authenticated principal was not found in request context"})
+		return
+	}
+	adminReader, ok := h.shops.(interface {
+		AdminGetByID(ctx context.Context, actorUserID, shopID string) (shopsvc.ShopView, error)
+	})
+	if !ok {
+		h.GetByID(c)
+		return
+	}
+	shop, err := adminReader.AdminGetByID(c.Request.Context(), principal.UserID, c.Param("shopId"))
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
 	c.JSON(http.StatusOK, toShopResponse(shop))
 }
 
@@ -559,6 +594,9 @@ func toShopResponse(view shopsvc.ShopView) dto.ShopResponse {
 		Name:              shop.Name,
 		Description:       shop.Description,
 		Address:           shop.Address,
+		Phone:             shop.Phone,
+		Zalo:              shop.Zalo,
+		OpenHours:         shop.OpenHours,
 		CommentModeration: shop.CommentModeration,
 		Latitude:          shop.Latitude,
 		Longitude:         shop.Longitude,

@@ -70,6 +70,7 @@ type Snapshot struct {
 	Users            EntityStats `json:"users"`
 	Shops            EntityStats `json:"shops"`
 	Products         EntityStats `json:"products"`
+	Pledges          EntityStats `json:"pledges"`
 	FreshnessReports EntityStats `json:"freshnessReports"`
 	BuyerChecks      EntityStats `json:"buyerChecks"`
 	Comments         EntityStats `json:"comments"`
@@ -85,12 +86,17 @@ type Service struct {
 	users        repository.UserRepository
 	shops        repository.ShopRepository
 	products     repository.ProductRepository
+	pledges      repository.PledgeRepository
 	reports      repository.ProductFreshnessReportRepository
 	buyerChecks  repository.BuyerCheckRepository
 	comments     repository.ProductCommentRepository
 	vouchers     repository.VoucherRepository
 	userVouchers repository.UserVoucherRepository
 	now          func() time.Time
+}
+
+func (s *Service) SetPledgeRepository(pledges repository.PledgeRepository) {
+	s.pledges = pledges
 }
 
 func NewService(
@@ -144,16 +150,48 @@ func (s *Service) Snapshot(ctx context.Context) (Snapshot, error) {
 		}
 	}
 
+	var allShops []domain.Shop
 	if s.shops != nil {
 		shops, err := s.shops.List(ctx, repository.ShopListFilter{})
 		if err != nil {
 			snapshot.Partial = append(snapshot.Partial, "shops")
 		} else {
+			allShops = shops
 			snapshot.Shops.Total = len(shops)
 			snapshot.Shops.ByStatus = map[string]int{}
 			for _, shop := range shops {
 				snapshot.Shops.ByStatus[bucket(shop.Status)]++
+				if shop.ChainAnchorStatus == "anchored" {
+					snapshot.Shops.Anchored++
+				}
 			}
+		}
+	}
+
+	if s.pledges != nil {
+		snapshot.Pledges.ByStatus = map[string]int{}
+		seen := map[string]struct{}{}
+		pledgeFailed := false
+		for _, shop := range allShops {
+			items, err := s.pledges.ListByShopID(ctx, shop.ShopID)
+			if err != nil {
+				pledgeFailed = true
+				continue
+			}
+			for _, pledge := range items {
+				if _, dup := seen[pledge.PledgeID]; dup {
+					continue
+				}
+				seen[pledge.PledgeID] = struct{}{}
+				snapshot.Pledges.Total++
+				snapshot.Pledges.ByStatus[bucket(pledge.IntegrityStatus)]++
+				if pledge.ChainAnchorStatus == "anchored" {
+					snapshot.Pledges.Anchored++
+				}
+			}
+		}
+		if pledgeFailed {
+			snapshot.Partial = append(snapshot.Partial, "pledges")
 		}
 	}
 

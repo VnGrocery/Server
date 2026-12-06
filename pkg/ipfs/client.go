@@ -101,8 +101,8 @@ func (c *Client) AddBytes(ctx context.Context, filename string, data []byte) (Ad
 // choose would let one oversized object exhaust the process.
 func (c *Client) FetchBytes(ctx context.Context, cid string, limit int64) ([]byte, error) {
 	cid = strings.TrimSpace(cid)
-	if c == nil || c.gatewayURL == "" {
-		return nil, fmt.Errorf("IPFS_GATEWAY_URL is required to read content back")
+	if c == nil || (c.gatewayURL == "" && c.apiURL == "") {
+		return nil, fmt.Errorf("IPFS_GATEWAY_URL or IPFS_API_URL is required to read content back")
 	}
 	if cid == "" {
 		return nil, fmt.Errorf("cid is required")
@@ -114,8 +114,43 @@ func (c *Client) FetchBytes(ctx context.Context, cid string, limit int64) ([]byt
 	// path.Clean on a rooted join, then drop the leading slash: a cid carrying
 	// "../" must not be able to climb out of /ipfs/ and address the gateway's
 	// own endpoints.
-	endpoint := c.gatewayURL + "/ipfs/" + path.Clean("/"+cid)[1:]
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	cleanCID := path.Clean("/" + cid)[1:]
+
+	// Prefer the internal IPFS RPC API (http://ipfs:5001 inside Docker) first so
+	// ServeIPFS does not waste latency attempting an unreachable external
+	// gatewayURL (such as 127.0.0.1:8080 or 10.0.2.2:8080 from inside the API
+	// container), then fall back to the public gateway if configured.
+	var apiErr error
+	if c.apiURL != "" {
+		apiEndpoint, err := url.JoinPath(c.apiURL, "api", "v0", "cat")
+		if err == nil {
+			q := url.Values{}
+			q.Set("arg", cleanCID)
+			data, fetchErr := c.doFetch(ctx, http.MethodPost, apiEndpoint+"?"+q.Encode(), cleanCID, limit)
+			if fetchErr == nil {
+				return data, nil
+			}
+			apiErr = fetchErr
+		}
+	}
+
+	if c.gatewayURL != "" {
+		endpoint := c.gatewayURL + "/ipfs/" + cleanCID
+		data, gatewayErr := c.doFetch(ctx, http.MethodGet, endpoint, cleanCID, limit)
+		if gatewayErr == nil {
+			return data, nil
+		}
+		if apiErr != nil {
+			return nil, fmt.Errorf("ipfs fetch failed (api: %v; gateway: %w)", apiErr, gatewayErr)
+		}
+		return nil, gatewayErr
+	}
+
+	return nil, apiErr
+}
+
+func (c *Client) doFetch(ctx context.Context, method, endpoint, cid string, limit int64) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build ipfs fetch request: %w", err)
 	}

@@ -138,6 +138,7 @@ func (s *Service) reviewFreshnessReport(ctx context.Context, report domain.Produ
 	if gap <= settings.ScoreToleranceAI {
 		report.ReviewStatus = domain.FreshnessReviewVerified
 		report.ReviewNote = fmt.Sprintf("Điểm người gửi %.1f, điểm máy đối chứng %.1f, lệch %.1f trong ngưỡng %.1f.", report.Score, result.Score, gap, settings.ScoreToleranceAI)
+		report.Version = before.Version + 1
 		if s.anchorer != nil {
 			prepared, err := s.anchorer.PrepareFreshnessReport(report)
 			if err != nil {
@@ -184,19 +185,23 @@ func (s *Service) rescore(ctx context.Context, report domain.ProductFreshnessRep
 // losing the verdict. Bounded retry here would need somewhere to put the reason,
 // which is the audit log that is down; an operator sees the queue stop draining.
 func (s *Service) commitReview(ctx context.Context, before, after domain.ProductFreshnessReport) error {
-	after.Version = before.Version + 1
+	if after.Version <= before.Version {
+		after.Version = before.Version + 1
+	}
 	if err := s.logReportMutation(ctx, after.ReporterUserID, after.ReportID, after.Version, "product_freshness_report.reviewed", audit.MutationPayload{Before: before, After: after}, after.ReviewStatus); err != nil {
 		return err
 	}
 	return s.reports.Save(ctx, after)
 }
 
-// truncateNote keeps a provider error from filling the document. 400 characters
-// is enough for a cause and short enough that a listing stays readable.
+// truncateNote keeps a provider error from filling the document. 400 runes
+// is enough for a cause and short enough that a listing stays readable without
+// splitting multibyte UTF-8 characters.
 func truncateNote(note string) string {
 	const limit = 400
-	if len(note) <= limit {
+	runes := []rune(note)
+	if len(runes) <= limit {
 		return note
 	}
-	return note[:limit] + "…"
+	return string(runes[:limit]) + "…"
 }

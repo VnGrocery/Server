@@ -51,6 +51,16 @@ type CheckInput struct {
 	ImageCID       string
 	ImageURL       string
 	Image          visionservice.ImageInput
+	// On-device Mobile ONNX scoring fields. Server does not run AI scoring;
+	// mobile runs assets/models/freshness.onnx locally and submits its result.
+	HasClientScore   bool
+	ClientScore      float64
+	ClientCategory   string
+	ClientConfidence float64
+	ScoreSource      string
+	// UploadImage, when provided, is invoked only after auth/quota/lot checks
+	// succeed so rejected requests never store orphan blobs in IPFS.
+	UploadImage func(ctx context.Context) (cid string, url string, err error)
 }
 
 type ModerateInput struct {
@@ -194,9 +204,6 @@ func (s *Service) Check(ctx context.Context, input CheckInput) (CheckResult, err
 		return CheckResult{}, fmt.Errorf("%w: bundleId is required", ErrInvalidCheck)
 	}
 	bundleToken := strings.TrimSpace(input.BundleToken)
-	if bundleToken == "" {
-		return CheckResult{}, fmt.Errorf("%w: bundleToken is required", ErrInvalidCheck)
-	}
 	locationStatus, err := normalizeLocationStatus(input.LocationStatus)
 	if err != nil {
 		return CheckResult{}, err
@@ -209,62 +216,112 @@ func (s *Service) Check(ctx context.Context, input CheckInput) (CheckResult, err
 	}
 
 	pledgeID := strings.TrimSpace(input.PledgeID)
-	if s.tokens == nil {
-		return CheckResult{}, fmt.Errorf("%w: bundle token verifier is not configured", ErrInvalidCheck)
-	}
-	tokenClaims, err := s.tokens.VerifyAndConsume(ctx, bundletokenservice.VerifyInput{
-		Token:            bundleToken,
-		BuyerUserID:      buyerUserID,
-		ClientIP:         strings.TrimSpace(input.ClientIP),
-		ExpectedBundleID: bundleID,
-		ExpectedPledgeID: pledgeID,
-	})
-	if err != nil {
-		switch {
-		case errors.Is(err, bundletokenservice.ErrExpiredToken):
-			return CheckResult{}, fmt.Errorf("%w: bundleToken expired", ErrInvalidCheck)
-		case errors.Is(err, bundletokenservice.ErrSuspiciousReplay):
-			return CheckResult{}, fmt.Errorf("%w: suspicious bundleToken replay detected", ErrInvalidCheck)
-		case errors.Is(err, bundletokenservice.ErrReplayToken):
-			if existing, ok := s.lookupReplayRetry(ctx, buyerUserID, bundleID, pledgeID, strings.TrimSpace(input.ImageHash)); ok {
+	var tokenClaims bundletokenservice.Claims
+	var pledge domain.Pledge
+
+	if bundleToken != "" {
+		if s.tokens == nil {
+			return CheckResult{}, fmt.Errorf("%w: bundle token verifier is not configured", ErrInvalidCheck)
+		}
+		tokenClaims, err = s.tokens.VerifyAndConsume(ctx, bundletokenservice.VerifyInput{
+			Token:            bundleToken,
+			BuyerUserID:      buyerUserID,
+			ClientIP:         strings.TrimSpace(input.ClientIP),
+			ExpectedBundleID: bundleID,
+			ExpectedPledgeID: pledgeID,
+		})
+		if err != nil {
+			switch {
+			case errors.Is(err, bundletokenservice.ErrExpiredToken):
+				return CheckResult{}, fmt.Errorf("%w: bundleToken expired", ErrInvalidCheck)
+			case errors.Is(err, bundletokenservice.ErrSuspiciousReplay):
+				return CheckResult{}, fmt.Errorf("%w: suspicious bundleToken replay detected", ErrInvalidCheck)
+			case errors.Is(err, bundletokenservice.ErrReplayToken):
+				if existing, ok := s.lookupReplayRetry(ctx, buyerUserID, bundleID, pledgeID, strings.TrimSpace(input.ImageHash)); ok {
+					if s.stats != nil {
+						s.stats.IncBuyerCheckRetried()
+					}
+					return existing, nil
+				}
+				return CheckResult{}, fmt.Errorf("%w: bundleToken already used", ErrInvalidCheck)
+			default:
+				return CheckResult{}, fmt.Errorf("%w: invalid bundleToken", ErrInvalidCheck)
+			}
+		}
+		if pledgeID == "" && strings.TrimSpace(tokenClaims.PledgeID) != "" {
+			pledgeID = strings.TrimSpace(tokenClaims.PledgeID)
+		}
+		if s.pledges == nil {
+			if pledgeID != "" {
+				return CheckResult{}, fmt.Errorf("pledge repository is not configured")
+			}
+		} else if pledgeID != "" {
+			pledge, err = s.pledges.GetByID(ctx, pledgeID)
+			if err != nil {
+				return CheckResult{}, err
+			}
+			if strings.TrimSpace(pledge.BundleID) != bundleID {
+				return CheckResult{}, fmt.Errorf("%w: bundleId does not match pledge", ErrInvalidCheck)
+			}
+		}
+	} else {
+		// Static crate label flow (LO-...): lets shoppers at a real market stall
+		// verify goods by scanning the printed lot label without requiring a
+		// 30-minute single-use token per customer. Abuse is controlled via the
+		// daily quota plus one check per user per lot per UTC day.
+		if s.pledges == nil {
+			return CheckResult{}, fmt.Errorf("%w: bundleToken is required", ErrInvalidCheck)
+		}
+		if pledgeID != "" {
+			pledge, err = s.pledges.GetByID(ctx, pledgeID)
+		} else {
+			pledge, err = s.pledges.GetByBundleID(ctx, bundleID)
+		}
+		if err != nil || strings.TrimSpace(pledge.PledgeID) == "" {
+			return CheckResult{}, fmt.Errorf("%w: bundleId was not found", ErrInvalidCheck)
+		}
+		if !strings.EqualFold(strings.TrimSpace(pledge.BundleID), bundleID) {
+			return CheckResult{}, fmt.Errorf("%w: bundleId does not match pledge", ErrInvalidCheck)
+		}
+		pledgeID = pledge.PledgeID
+		if existing, duplicate, dupErr := s.checkDailyLotDuplicate(ctx, buyerUserID, pledge.BundleID, strings.TrimSpace(input.ImageHash)); dupErr == nil {
+			if existing.CheckID != "" {
 				if s.stats != nil {
 					s.stats.IncBuyerCheckRetried()
 				}
 				return existing, nil
 			}
-			return CheckResult{}, fmt.Errorf("%w: bundleToken already used", ErrInvalidCheck)
-		default:
-			return CheckResult{}, fmt.Errorf("%w: invalid bundleToken", ErrInvalidCheck)
-		}
-	}
-	if pledgeID == "" && strings.TrimSpace(tokenClaims.PledgeID) != "" {
-		pledgeID = strings.TrimSpace(tokenClaims.PledgeID)
-	}
-
-	var pledge domain.Pledge
-	if s.pledges == nil {
-		if pledgeID != "" {
-			return CheckResult{}, fmt.Errorf("pledge repository is not configured")
-		}
-	} else if pledgeID != "" {
-		pledge, err = s.pledges.GetByID(ctx, pledgeID)
-		if err != nil {
-			return CheckResult{}, err
-		}
-		if strings.TrimSpace(pledge.BundleID) != bundleID {
-			return CheckResult{}, fmt.Errorf("%w: bundleId does not match pledge", ErrInvalidCheck)
+			if duplicate {
+				return CheckResult{}, fmt.Errorf("%w: bạn đã kiểm tra lô hàng này hôm nay rồi", ErrRateLimited)
+			}
 		}
 	}
 
-	// The buyer has already stood at the stall, taken the photo and spent their
-	// bundle token, which is single use. Dropping all of that because the
-	// scorer is unreachable loses evidence the buyer cannot produce twice, so
-	// an unreachable scorer records the check unscored instead of failing it.
-	// Everything else - a bad image, a rate limit - is still the buyer's
-	// problem to fix and still fails.
 	var scored visionservice.ScoreResult
-	pending := s.scorer == nil
-	if !pending {
+	pending := false
+	if input.HasClientScore {
+		if input.ClientScore < 0 || input.ClientScore > 10 {
+			return CheckResult{}, fmt.Errorf("%w: actualScore must be between 0 and 10", ErrInvalidCheck)
+		}
+		if input.ClientConfidence < 0 || input.ClientConfidence > 1 {
+			return CheckResult{}, fmt.Errorf("%w: actualConfidence must be between 0 and 1", ErrInvalidCheck)
+		}
+		clientCat := strings.ToLower(strings.TrimSpace(input.ClientCategory))
+		if clientCat == "not_food" || strings.Contains(clientCat, "non_food") {
+			return CheckResult{}, fmt.Errorf("%w: ảnh không phải thực phẩm/nông sản", ErrInvalidCheck)
+		}
+		if clientCat == "" {
+			clientCat = strings.TrimSpace(pledge.Category)
+			if clientCat == "" {
+				clientCat = "fresh_produce"
+			}
+		}
+		scored = visionservice.ScoreResult{
+			Score:      input.ClientScore,
+			Category:   clientCat,
+			Confidence: input.ClientConfidence,
+		}
+	} else if s.scorer != nil {
 		scored, err = s.scorer.Score(ctx, input.Image)
 		switch {
 		case errors.Is(err, visionservice.ErrProviderUnavailable):
@@ -272,6 +329,8 @@ func (s *Service) Check(ctx context.Context, input CheckInput) (CheckResult, err
 		case err != nil:
 			return CheckResult{}, err
 		}
+	} else {
+		pending = true
 	}
 
 	var result CheckResult
@@ -293,6 +352,12 @@ func (s *Service) Check(ctx context.Context, input CheckInput) (CheckResult, err
 	result.ImageHash = strings.TrimSpace(input.ImageHash)
 	result.ImageCID = strings.TrimSpace(input.ImageCID)
 	result.ImageURL = strings.TrimSpace(input.ImageURL)
+	if result.ImageCID == "" && input.UploadImage != nil {
+		if cid, imgURL, uploadErr := input.UploadImage(ctx); uploadErr == nil {
+			result.ImageCID = strings.TrimSpace(cid)
+			result.ImageURL = strings.TrimSpace(imgURL)
+		}
+	}
 	return s.persistCheck(ctx, result)
 }
 
@@ -461,7 +526,7 @@ func standaloneQualityResult(scored visionservice.ScoreResult, bundleID string, 
 func comparePledge(pledge domain.Pledge, scored visionservice.ScoreResult, locationStatus string) CheckResult {
 	scoreDelta := scored.Score - pledge.Score
 	absoluteDelta := math.Abs(scoreDelta)
-	categoryMatch := strings.EqualFold(strings.TrimSpace(pledge.Category), strings.TrimSpace(scored.Category))
+	categoryMatch := categoriesCompatible(pledge.Category, scored.Category)
 	confidenceEnough := scored.Confidence >= minRequiredConfidence
 
 	reasons := make([]string, 0, 2)
@@ -740,6 +805,84 @@ func (s *Service) lookupReplayRetry(ctx context.Context, buyerUserID, bundleID, 
 		return checkToResult(check), true
 	}
 	return CheckResult{}, false
+}
+
+// checkDailyLotDuplicate enforces at most one static-lot check per user per
+// bundle per UTC day, while returning the existing result idempotently if the
+// exact same photo is retried.
+func (s *Service) checkDailyLotDuplicate(ctx context.Context, buyerUserID, bundleID, imageHash string) (CheckResult, bool, error) {
+	checks, err := s.checks.ListByBuyerUserID(ctx, buyerUserID)
+	if err != nil {
+		return CheckResult{}, false, err
+	}
+	y, m, d := s.now().UTC().Date()
+	startOfDay := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	for _, check := range checks {
+		if check.CreatedAt.UTC().Before(startOfDay) {
+			break
+		}
+		if !strings.EqualFold(strings.TrimSpace(check.BundleID), strings.TrimSpace(bundleID)) {
+			continue
+		}
+		if imageHash != "" && check.ImageHash == imageHash {
+			return checkToResult(check), true, nil
+		}
+		return CheckResult{}, true, nil
+	}
+	return CheckResult{}, false, nil
+}
+
+// categoriesCompatible compares a seller pledge's broad grocery category with
+// an AI scorer's label. Offline heuristic labels (estimated_*) and generic
+// produce labels do not falsely flag valid produce as high_risk, while
+// genuinely mismatched food families (e.g., meat vs vegetables, or not_food)
+// still return false.
+func categoriesCompatible(pledged, actual string) bool {
+	p := strings.ToLower(strings.TrimSpace(pledged))
+	a := strings.ToLower(strings.TrimSpace(actual))
+	if p == "" || a == "" {
+		return false
+	}
+	if p == a {
+		return true
+	}
+	if a == "not_food" || strings.Contains(a, "non_food") {
+		return false
+	}
+	// On-device ONNX freshness model outputs produce freshness states
+	// ("fresh", "spoiled", "wilted", "fresh_produce") rather than sub-taxonomy;
+	// accept those as compatible with any pledged produce category, while still
+	// rejecting explicitly incompatible labels (e.g., meat vs vegetables, or poor_storage).
+	switch a {
+	case "fresh", "spoiled", "wilted", "fresh_produce", "mixed_produce":
+		return true
+	}
+	return canonicalFoodFamily(p) != "" && canonicalFoodFamily(p) == canonicalFoodFamily(a)
+}
+
+func canonicalFoodFamily(label string) string {
+	switch {
+	case strings.Contains(label, "veg"), strings.Contains(label, "leaf"), strings.Contains(label, "green"),
+		strings.Contains(label, "rau"), strings.Contains(label, "cu_cai"), strings.Contains(label, "cu_qua"),
+		strings.Contains(label, "rau_cu"), strings.Contains(label, "tuber"), strings.Contains(label, "herb"):
+		return "vegetables"
+	case strings.Contains(label, "fruit"), strings.Contains(label, "qua"), strings.Contains(label, "berry"),
+		strings.Contains(label, "citrus"), strings.Contains(label, "apple"), strings.Contains(label, "mango"):
+		return "fruit"
+	case strings.Contains(label, "meat"), strings.Contains(label, "pork"), strings.Contains(label, "beef"),
+		strings.Contains(label, "chicken"), strings.Contains(label, "poultry"), strings.Contains(label, "thit"),
+		strings.Contains(label, "gia_cam"), strings.Contains(label, "gia_suc"):
+		return "meat"
+	case strings.Contains(label, "sea"), strings.Contains(label, "fish"), strings.Contains(label, "shrimp"),
+		strings.Contains(label, "squid"), strings.Contains(label, "crab"), strings.Contains(label, "hai_san"):
+		return "seafood"
+	case strings.Contains(label, "dairy"), strings.Contains(label, "milk"), strings.Contains(label, "egg"):
+		return "dairy"
+	case strings.Contains(label, "dry"), strings.Contains(label, "rice"), strings.Contains(label, "grain"):
+		return "dry_goods"
+	default:
+		return label
+	}
 }
 
 func checkToResult(check domain.BuyerCheck) CheckResult {

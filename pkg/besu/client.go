@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -44,6 +45,7 @@ type Client struct {
 	httpClient      *http.Client
 	now             func() time.Time
 	nextEndpoint    atomic.Uint64
+	txMu            sync.Mutex
 }
 
 type CommitResult struct {
@@ -63,6 +65,7 @@ type LatestRecord struct {
 
 type txReceipt struct {
 	BlockNumber string `json:"blockNumber"`
+	Status      string `json:"status"`
 }
 
 type blockHeader struct {
@@ -248,6 +251,16 @@ func (c *Client) Receipt(ctx context.Context, txHash string) (CommitResult, erro
 		return CommitResult{TxHash: txHash, Mined: false}, nil
 	}
 
+	if receipt.Status != "" {
+		statusCode, statusErr := parseHexInt64(receipt.Status)
+		if statusErr != nil {
+			return CommitResult{}, statusErr
+		}
+		if statusCode == 0 {
+			return CommitResult{TxHash: txHash, Mined: false}, fmt.Errorf("besu transaction reverted: %s", txHash)
+		}
+	}
+
 	blockNumber, err := parseHexInt64(receipt.BlockNumber)
 	if err != nil {
 		return CommitResult{}, err
@@ -386,6 +399,11 @@ func normalizeRPCURLs(values []string) []string {
 }
 
 func (c *Client) sendRawTransaction(ctx context.Context, input string) (string, error) {
+	// Serialize nonce fetch + eth_sendRawTransaction so concurrent workers or
+	// handlers never sign two transactions with the same pending nonce.
+	c.txMu.Lock()
+	defer c.txMu.Unlock()
+
 	nonce, err := c.pendingNonce(ctx)
 	if err != nil {
 		return "", err

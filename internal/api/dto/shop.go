@@ -12,6 +12,9 @@ type UpsertShopRequest struct {
 	Name        string  `json:"name"`
 	Description string  `json:"description"`
 	Address     string  `json:"address"`
+	Phone       string  `json:"phone,omitempty"`
+	Zalo        string  `json:"zalo,omitempty"`
+	OpenHours   string  `json:"openHours,omitempty"`
 	Latitude    float64 `json:"latitude"`
 	Longitude   float64 `json:"longitude"`
 
@@ -98,6 +101,9 @@ type ShopResponse struct {
 	Name              string                    `json:"name"`
 	Description       string                    `json:"description"`
 	Address           string                    `json:"address"`
+	Phone             string                    `json:"phone,omitempty"`
+	Zalo              string                    `json:"zalo,omitempty"`
+	OpenHours         string                    `json:"openHours,omitempty"`
 	Latitude          float64                   `json:"latitude"`
 	Longitude         float64                   `json:"longitude"`
 	Status            string                    `json:"status"`

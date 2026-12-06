@@ -31,6 +31,7 @@ type Dependencies struct {
 	NotificationHandler       *handler.NotificationHandler
 	AuthMiddleware            *middleware.AuthRequired
 	AdminMiddleware           *middleware.AdminRequired
+	SellerMiddleware          *middleware.SellerRequired
 	Metrics                   *middleware.Metrics
 	RateLimitStore            middleware.RateLimitStore
 	RateLimitMaxRequests      int
@@ -54,15 +55,14 @@ func New(deps Dependencies) *gin.Engine {
 	if window <= 0 {
 		window = time.Minute
 	}
-	globalRateLimit := middleware.RateLimitWithStore(deps.RateLimitStore, maxRequests, window, metrics)
+	adminMaxRequests := deps.AdminRateLimitMaxRequests
+	adminWindow := deps.AdminRateLimitWindow
+	if adminWindow <= 0 {
+		adminWindow = time.Minute
+	}
+	globalRateLimit := middleware.RateLimitWithKeyPrefix(deps.RateLimitStore, "global:", maxRequests, window, metrics)
+	adminRateLimit := middleware.RateLimitWithKeyPrefix(deps.RateLimitStore, "admin:", adminMaxRequests, adminWindow, metrics)
 	engine.Use(gin.Recovery(), middleware.StructuredLogger(metrics), func(c *gin.Context) {
-		if strings.HasPrefix(c.Request.URL.Path, "/v1/admin/") {
-			c.Next()
-			return
-		}
-		globalRateLimit(c)
-	})
-	engine.Use(func(c *gin.Context) {
 		c.Writer.Header().Set("Access-Control-Allow-Origin", "*")
 		c.Writer.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, Origin, X-Requested-With")
 		c.Writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
@@ -76,7 +76,21 @@ func New(deps Dependencies) *gin.Engine {
 			c.Header("Cache-Control", "no-store")
 		}
 		c.Next()
+	}, func(c *gin.Context) {
+		if strings.HasPrefix(c.Request.URL.Path, "/v1/admin/") {
+			adminRateLimit(c)
+			return
+		}
+		globalRateLimit(c)
 	})
+	optionalAuth := func(c *gin.Context) { c.Next() }
+	if deps.AuthMiddleware != nil {
+		optionalAuth = deps.AuthMiddleware.Optional()
+	}
+	sellerOnly := func(c *gin.Context) { c.Next() }
+	if deps.SellerMiddleware != nil {
+		sellerOnly = deps.SellerMiddleware.Handle()
+	}
 
 	engine.GET("/health", deps.HealthHandler.Health)
 	engine.GET("/metrics", metrics.Handler())
@@ -88,6 +102,7 @@ func New(deps Dependencies) *gin.Engine {
 		v1.GET("/health", deps.HealthHandler.Health)
 		v1.POST("/auth/register", deps.AuthHandler.Register)
 		v1.POST("/auth/login", deps.AuthHandler.Login)
+		v1.POST("/admin/auth/login", deps.AuthHandler.AdminLogin)
 		v1.POST("/auth/google", deps.AuthHandler.GoogleLogin)
 		v1.POST("/auth/refresh", deps.AuthHandler.Refresh)
 		v1.POST("/auth/logout", deps.AuthHandler.Logout)
@@ -121,30 +136,31 @@ func New(deps Dependencies) *gin.Engine {
 		v1.GET("/me/shop", deps.AuthMiddleware.Handle(), deps.ShopHandler.GetMine)
 		v1.PATCH("/me", deps.AuthMiddleware.Handle(), deps.AuthHandler.UpdateMe)
 		v1.POST("/me/password", deps.AuthMiddleware.Handle(), deps.AuthHandler.ChangePassword)
-		v1.POST("/shops", deps.AuthMiddleware.Handle(), deps.ShopHandler.Create)
-		v1.POST("/shops/:shopId/products", deps.AuthMiddleware.Handle(), deps.ProductHandler.Create)
-		v1.GET("/seller/shops/:shopId/products", deps.AuthMiddleware.Handle(), deps.ProductHandler.ListSeller)
-		v1.POST("/shops/:shopId/products/bulk", deps.AuthMiddleware.Handle(), deps.ProductHandler.BulkUpsert)
+		v1.POST("/me/become-seller", deps.AuthMiddleware.Handle(), deps.AuthHandler.BecomeSeller)
+		v1.POST("/shops", deps.AuthMiddleware.Handle(), sellerOnly, deps.ShopHandler.Create)
+		v1.POST("/shops/:shopId/products", deps.AuthMiddleware.Handle(), sellerOnly, deps.ProductHandler.Create)
+		v1.GET("/seller/shops/:shopId/products", deps.AuthMiddleware.Handle(), sellerOnly, deps.ProductHandler.ListSeller)
+		v1.POST("/shops/:shopId/products/bulk", deps.AuthMiddleware.Handle(), sellerOnly, deps.ProductHandler.BulkUpsert)
 		v1.POST("/shops/:shopId/products/:productId/freshness-reports", deps.AuthMiddleware.Handle(), deps.ProductHandler.CreateFreshnessReport)
-		v1.PUT("/shops/:shopId", deps.AuthMiddleware.Handle(), deps.ShopHandler.Update)
-		v1.PUT("/shops/:shopId/products/:productId", deps.AuthMiddleware.Handle(), deps.ProductHandler.Update)
-		v1.DELETE("/shops/:shopId", deps.AuthMiddleware.Handle(), deps.ShopHandler.Delete)
-		v1.DELETE("/shops/:shopId/products/:productId", deps.AuthMiddleware.Handle(), deps.ProductHandler.Delete)
+		v1.PUT("/shops/:shopId", deps.AuthMiddleware.Handle(), sellerOnly, deps.ShopHandler.Update)
+		v1.PUT("/shops/:shopId/products/:productId", deps.AuthMiddleware.Handle(), sellerOnly, deps.ProductHandler.Update)
+		v1.DELETE("/shops/:shopId", deps.AuthMiddleware.Handle(), sellerOnly, deps.ShopHandler.Delete)
+		v1.DELETE("/shops/:shopId/products/:productId", deps.AuthMiddleware.Handle(), sellerOnly, deps.ProductHandler.Delete)
 		if deps.CommentHandler != nil {
-			// Reading comments needs a session too: the reply tells the caller
-			// whether they may write, and shows them their own comment while it
-			// waits for the shop.
-			v1.GET("/shops/:shopId/products/:productId/comments", deps.AuthMiddleware.Handle(), deps.CommentHandler.List)
+			// Public read with optional auth: guests read approved comments;
+			// signed-in callers also learn CanComment and see their own pending
+			// comments.
+			v1.GET("/shops/:shopId/products/:productId/comments", optionalAuth, deps.CommentHandler.List)
 			v1.POST("/shops/:shopId/products/:productId/comments", deps.AuthMiddleware.Handle(), deps.CommentHandler.Create)
-			v1.GET("/seller/shops/:shopId/comments", deps.AuthMiddleware.Handle(), deps.CommentHandler.ListForShop)
-			v1.POST("/shops/:shopId/comments/:commentId/moderation", deps.AuthMiddleware.Handle(), deps.CommentHandler.Moderate)
-			v1.POST("/shops/:shopId/comments/:commentId/reply", deps.AuthMiddleware.Handle(), deps.CommentHandler.Reply)
+			v1.GET("/seller/shops/:shopId/comments", deps.AuthMiddleware.Handle(), sellerOnly, deps.CommentHandler.ListForShop)
+			v1.POST("/shops/:shopId/comments/:commentId/moderation", deps.AuthMiddleware.Handle(), sellerOnly, deps.CommentHandler.Moderate)
+			v1.POST("/shops/:shopId/comments/:commentId/reply", deps.AuthMiddleware.Handle(), sellerOnly, deps.CommentHandler.Reply)
 			v1.DELETE("/shops/:shopId/comments/:commentId", deps.AuthMiddleware.Handle(), deps.CommentHandler.Delete)
 		}
 		if deps.EngagementHandler != nil {
-			// Reading needs a session too: the reply says which of the marks
-			// belong to the caller, not just how many there are.
-			v1.GET("/engagements", deps.AuthMiddleware.Handle(), deps.EngagementHandler.Get)
+			// Public read with optional auth: guests see totals; signed-in
+			// callers also see which marks belong to them.
+			v1.GET("/engagements", optionalAuth, deps.EngagementHandler.Get)
 			v1.POST("/engagements", deps.AuthMiddleware.Handle(), deps.EngagementHandler.Toggle)
 		}
 		v1.POST("/shops/:shopId/reviews", deps.AuthMiddleware.Handle(), deps.ShopHandler.CreateReview)
@@ -155,15 +171,21 @@ func New(deps Dependencies) *gin.Engine {
 			v1.POST("/me/notifications/:notificationId/read", deps.AuthMiddleware.Handle(), deps.NotificationHandler.MarkRead)
 		}
 		if deps.VoucherHandler != nil {
-			v1.POST("/shops/:shopId/vouchers", deps.AuthMiddleware.Handle(), deps.VoucherHandler.Create)
+			v1.POST("/shops/:shopId/vouchers", deps.AuthMiddleware.Handle(), sellerOnly, deps.VoucherHandler.Create)
 			v1.GET("/me/vouchers", deps.AuthMiddleware.Handle(), deps.VoucherHandler.Wallet)
 			v1.POST("/me/vouchers", deps.AuthMiddleware.Handle(), deps.VoucherHandler.Save)
 			v1.POST("/me/vouchers/manual", deps.AuthMiddleware.Handle(), deps.VoucherHandler.AddManual)
 			v1.POST("/me/vouchers/:userVoucherId/use", deps.AuthMiddleware.Handle(), deps.VoucherHandler.Use)
-			v1.GET("/me/recommendations", deps.AuthMiddleware.Handle(), deps.RecommendationHandler.List)
+		}
+		if deps.RecommendationHandler != nil {
+			v1.GET("/me/recommendations", optionalAuth, deps.RecommendationHandler.List)
+			v1.GET("/recommendations", optionalAuth, deps.RecommendationHandler.List)
+		}
+		if deps.BuyerHandler != nil {
 			v1.GET("/me/checks", deps.AuthMiddleware.Handle(), deps.BuyerHandler.ListMine)
 		}
 		v1.GET("/admin/shops", deps.AuthMiddleware.Handle(), deps.AdminMiddleware.Handle(), deps.ShopHandler.AdminList)
+		v1.GET("/admin/shops/:shopId", deps.AuthMiddleware.Handle(), deps.AdminMiddleware.Handle(), deps.ShopHandler.AdminGetByID)
 		v1.PATCH("/admin/shops/:shopId/moderation", deps.AuthMiddleware.Handle(), deps.AdminMiddleware.Handle(), deps.ShopHandler.Moderate)
 		v1.POST("/admin/shops/:shopId/pledges/:pledgeId/reanchor", deps.AuthMiddleware.Handle(), deps.AdminMiddleware.Handle(), deps.ShopHandler.ReanchorPledgeIntegrity)
 		v1.POST("/admin/shops/:shopId/pledges/:pledgeId/revoke", deps.AuthMiddleware.Handle(), deps.AdminMiddleware.Handle(), deps.ShopHandler.RevokePledgeIntegrity)
@@ -183,13 +205,14 @@ func New(deps Dependencies) *gin.Engine {
 		v1.POST("/admin/users/:userId/keys/rotate", deps.AuthMiddleware.Handle(), deps.AdminMiddleware.Handle(), deps.AdminUserHandler.RotateAccountKey)
 		v1.POST("/admin/users/:userId/keys/recover", deps.AuthMiddleware.Handle(), deps.AdminMiddleware.Handle(), deps.AdminUserHandler.RecoverAccountKey)
 		v1.POST("/admin/users/:userId/keys/backfill", deps.AuthMiddleware.Handle(), deps.AdminMiddleware.Handle(), deps.AdminUserHandler.BackfillAccountKey)
-		v1.POST("/seller/score", deps.AuthMiddleware.Handle(), deps.SellerHandler.Score)
-		v1.POST("/seller/commit", deps.AuthMiddleware.Handle(), deps.SellerHandler.Commit)
-		v1.POST("/shops/:shopId/pledges/:pledgeId/bundle-token", deps.AuthMiddleware.Handle(), deps.SellerHandler.ReissueBundleToken)
+		v1.POST("/seller/score", deps.AuthMiddleware.Handle(), sellerOnly, deps.SellerHandler.Score)
+		v1.POST("/seller/commit", deps.AuthMiddleware.Handle(), sellerOnly, deps.SellerHandler.Commit)
+		v1.POST("/shops/:shopId/pledges/:pledgeId/bundle-token", deps.AuthMiddleware.Handle(), sellerOnly, deps.SellerHandler.ReissueBundleToken)
 		v1.POST("/buyer/check", deps.AuthMiddleware.Handle(), deps.BuyerHandler.Check)
 		if deps.MediaHandler != nil {
+			v1.GET("/media/ipfs/:cid", deps.MediaHandler.ServeIPFS)
 			v1.POST("/media/images", deps.AuthMiddleware.Handle(), deps.MediaHandler.UploadImage)
-			v1.POST("/media/clips", deps.AuthMiddleware.Handle(), deps.MediaHandler.UploadClip)
+			v1.POST("/media/clips", deps.AuthMiddleware.Handle(), sellerOnly, deps.MediaHandler.UploadClip)
 		}
 	}
 

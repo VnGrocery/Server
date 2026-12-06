@@ -45,6 +45,14 @@ func (m *AdminRequired) Handle() gin.HandlerFunc {
 			return
 		}
 
+		if status := strings.TrimSpace(user.Status); status != "" && !strings.EqualFold(status, "active") {
+			c.JSON(http.StatusForbidden, gin.H{
+				"error": "account is not active",
+			})
+			c.Abort()
+			return
+		}
+
 		if !strings.EqualFold(strings.TrimSpace(user.Role), "admin") {
 			c.JSON(http.StatusForbidden, gin.H{
 				"error": "admin access required",

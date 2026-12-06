@@ -10,6 +10,7 @@ type RecommendedProductResponse struct {
 	Name       string   `json:"name"`
 	Category   string   `json:"category"`
 	Price      float64  `json:"price"`
+	Unit       string   `json:"unit,omitempty"`
 	Currency   string   `json:"currency"`
 	ImageURLs  []string `json:"imageUrls"`
 	Score      float64  `json:"score"`

@@ -61,21 +61,29 @@ if [[ -z "$token" ]]; then
 fi
 AUTH_HEADER=(-H "Authorization: Bearer $token")
 
+step "become seller"
+seller_body=$(request POST /v1/me/become-seller "${AUTH_HEADER[@]}" "${BASE_HEADERS[@]}" -d '{}')
+seller_token="$(printf '%s' "$seller_body" | json_get accessToken || true)"
+if [[ -n "$seller_token" ]]; then
+  token="$seller_token"
+  AUTH_HEADER=(-H "Authorization: Bearer $token")
+fi
+
 step "create shop"
 shop_body=$(request POST /v1/shops "${AUTH_HEADER[@]}" "${BASE_HEADERS[@]}" \
-  -d "{\"name\":\"$SHOP_NAME\",\"description\":\"E2E shop\",\"address\":\"123 E2E St\",\"latitude\":10.76,\"longitude\":106.66}")
+  -d "{\"name\":\"$SHOP_NAME\",\"description\":\"E2E shop\",\"address\":\"123 E2E St\",\"phone\":\"0901234567\",\"zalo\":\"0901234567\",\"openHours\":\"06:00 - 18:00\",\"latitude\":10.76,\"longitude\":106.66}")
 shop_id="$(printf '%s' "$shop_body" | json_get shopId || true)"
 if [[ -z "$shop_id" ]]; then
-  echo "ERROR: missing shopId"
+  echo "ERROR: missing shopId ($shop_body)"
   exit 1
 fi
 
 step "create product"
 product_body=$(request POST "/v1/shops/$shop_id/products" "${AUTH_HEADER[@]}" "${BASE_HEADERS[@]}" \
-  -d "{\"name\":\"$PRODUCT_NAME\",\"description\":\"E2E product\",\"category\":\"$PRODUCT_CATEGORY\",\"tags\":[\"$PRODUCT_TAG\"],\"freshnessNote\":\"Fresh today\",\"freshnessScore\":8.8,\"price\":25000,\"currency\":\"VND\",\"status\":\"published\"}")
+  -d "{\"name\":\"$PRODUCT_NAME\",\"description\":\"E2E product\",\"category\":\"$PRODUCT_CATEGORY\",\"unit\":\"kg\",\"tags\":[\"$PRODUCT_TAG\"],\"freshnessNote\":\"Fresh today\",\"freshnessScore\":8.8,\"price\":25000,\"currency\":\"VND\",\"status\":\"published\"}")
 product_id="$(printf '%s' "$product_body" | json_get productId || true)"
 if [[ -z "$product_id" ]]; then
-  echo "ERROR: missing productId"
+  echo "ERROR: missing productId ($product_body)"
   exit 1
 fi
 
@@ -94,16 +102,20 @@ if [[ -n "$IMAGE_PATH" ]]; then
   image_hash="$(printf '%s' "$media_body" | json_get imageHash || true)"
   image_cid="$(printf '%s' "$media_body" | json_get imageCid || true)"
 
-  step "seller score"
-  request POST /v1/seller/score "${AUTH_HEADER[@]}" -F "image=@$IMAGE_PATH"
-  echo
+  step "verify server AI disabled (seller/score returns 501)"
+  score_code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$BASE_URL/v1/seller/score" "${AUTH_HEADER[@]}" -F "image=@$IMAGE_PATH")
+  echo "POST /v1/seller/score -> HTTP $score_code"
+  if [[ "$score_code" != "501" ]]; then
+    echo "ERROR: expected 501 from /v1/seller/score (AI runs on mobile ONNX only)"
+    exit 1
+  fi
 else
   step "image upload skipped"
-  echo "Set IMAGE_PATH=/abs/path/to/image.jpg to cover upload, seller score, and buyer check image flow"
+  echo "Set IMAGE_PATH=/abs/path/to/image.jpg to cover upload and ONNX buyer check image flow"
 fi
 
 step "seller commit"
-commit_payload="{\"shopId\":\"$shop_id\",\"productId\":\"$product_id\",\"bundleId\":\"$BUNDLE_ID\",\"score\":8.6,\"category\":\"$PRODUCT_CATEGORY\",\"confidence\":0.92,\"imageHash\":\"$image_hash\""
+commit_payload="{\"shopId\":\"$shop_id\",\"productId\":\"$product_id\",\"bundleId\":\"$BUNDLE_ID\",\"score\":8.6,\"category\":\"$PRODUCT_CATEGORY\",\"confidence\":0.92,\"imageHash\":\"$image_hash\",\"note\":\"E2E fresh stall batch\""
 if [[ -n "$image_cid" ]]; then
   commit_payload+=",\"imageCid\":\"$image_cid\""
 fi
@@ -125,13 +137,20 @@ request GET "/v1/shops/$shop_id/pledges?productId=$product_id&category=$PRODUCT_
 echo
 
 if [[ -n "$IMAGE_PATH" ]]; then
-  step "buyer check"
-  request POST /v1/buyer/check "${AUTH_HEADER[@]}" -F "pledgeId=$pledge_id" -F "image=@$IMAGE_PATH"
+  step "buyer check (mobile ONNX score)"
+  request POST /v1/buyer/check "${AUTH_HEADER[@]}" \
+    -F "pledgeId=$pledge_id" \
+    -F "bundleId=$BUNDLE_ID" \
+    -F "actualScore=8.5" \
+    -F "actualCategory=$PRODUCT_CATEGORY" \
+    -F "actualConfidence=0.93" \
+    -F "scoreSource=onnx_mobile" \
+    -F "image=@$IMAGE_PATH"
   echo
 fi
 
-step "create freshness report"
-report_payload="{\"score\":7.4,\"category\":\"$PRODUCT_CATEGORY\",\"confidence\":0.87,\"comment\":\"E2E freshness report\",\"imageHash\":\"$image_hash\""
+step "create freshness report (device ONNX)"
+report_payload="{\"score\":7.4,\"category\":\"$PRODUCT_CATEGORY\",\"confidence\":0.87,\"scoreSource\":\"device\",\"comment\":\"E2E freshness report\",\"imageHash\":\"$image_hash\""
 if [[ -n "$image_cid" ]]; then
   report_payload+=",\"imageCid\":\"$image_cid\""
 fi

@@ -136,7 +136,7 @@ func Load() (Config, error) {
 		RateLimitCollection:        getEnvOrDefault("RATE_LIMIT_COLLECTION", "rate_limits"),
 		RateLimitMaxRequests:       getEnvOrDefault("RATE_LIMIT_MAX_REQUESTS", "120"),
 		RateLimitWindowSec:         getEnvOrDefault("RATE_LIMIT_WINDOW_SEC", "60"),
-		AdminRateLimitMaxRequests:  getEnvOrDefault("ADMIN_RATE_LIMIT_MAX_REQUESTS", "30"),
+		AdminRateLimitMaxRequests:  getEnvOrDefault("ADMIN_RATE_LIMIT_MAX_REQUESTS", "180"),
 		AdminRateLimitWindowSec:    getEnvOrDefault("ADMIN_RATE_LIMIT_WINDOW_SEC", "60"),
 		CacheBackend:               getEnvOrDefault("CACHE_BACKEND", "none"),
 		CachePrefix:                getEnvOrDefault("CACHE_PREFIX", "vngrocery:cache:"),
@@ -144,7 +144,7 @@ func Load() (Config, error) {
 		RedisAddr:                  getEnvOrDefault("REDIS_ADDR", "127.0.0.1:6379"),
 		RedisPassword:              os.Getenv("REDIS_PASSWORD"),
 		RedisDB:                    getEnvOrDefault("REDIS_DB", "0"),
-		AIProvider:                 getEnvOrDefault("AI_PROVIDER", "openai"),
+		AIProvider:                 getEnvOrDefault("AI_PROVIDER", "none"),
 		OpenAIAPIKey:               os.Getenv("OPENAI_API_KEY"),
 		OpenAIBaseURL:              getEnvOrDefault("OPENAI_BASE_URL", "https://api.openai.com/v1"),
 		OpenAIModel:                getEnvOrDefault("OPENAI_MODEL", "gpt-4o-mini"),
@@ -241,7 +241,12 @@ func (c Config) UseMongo() bool {
 // it measures colour, it does not recognise produce.
 const VisionProviderHeuristic = "heuristic"
 
+const VisionProviderNone = "none"
+
 func (c Config) HasVisionProvider() bool {
+	if c.AIProvider == "" || c.AIProvider == VisionProviderNone {
+		return false
+	}
 	return c.AIProvider == VisionProviderHeuristic || c.OpenAIAPIKey != ""
 }
 

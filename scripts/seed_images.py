@@ -29,7 +29,7 @@ import urllib.request
 
 BASE = os.environ.get("VNG_API", "http://localhost:5050") + "/v1"
 ADMIN_EMAIL = os.environ.get("VNG_ADMIN_EMAIL", "admin@admin.com")
-ADMIN_PASSWORD = os.environ.get("VNG_ADMIN_PASSWORD", "admin")
+ADMIN_PASSWORD = os.environ.get("VNG_ADMIN_PASSWORD", "Passw0rd!")
 SELLER_PASSWORD = os.environ.get("VNG_SELLER_PASSWORD", "Passw0rd!")
 CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".image-cache")
 UA = {"User-Agent": "VnGrocery-demo-seed/1.0 (university project)"}
@@ -218,8 +218,9 @@ def multipart(filename, data):
     return body, "multipart/form-data; boundary=" + boundary
 
 
-def login(email, password):
-    return call("POST", "/auth/login", body={"email": email, "password": password})["accessToken"]
+def login(email, password, admin=False):
+    path = "/admin/auth/login" if admin else "/auth/login"
+    return call("POST", path, body={"email": email, "password": password})["accessToken"]
 
 
 def main():
@@ -229,7 +230,7 @@ def main():
     args = parser.parse_args()
 
     try:
-        admin = login(ADMIN_EMAIL, ADMIN_PASSWORD)
+        admin = login(ADMIN_EMAIL, ADMIN_PASSWORD, admin=True)
     except Exception as exc:
         print("Could not sign in as %s: %s" % (ADMIN_EMAIL, exc))
         print("Uploading needs an account; set VNG_ADMIN_EMAIL / VNG_ADMIN_PASSWORD.")
@@ -239,8 +240,8 @@ def main():
     tokens = {}
     attached = skipped = failed = 0
 
-    for shop in call("GET", "/shops?limit=100")["items"]:
-        products = call("GET", "/shops/%s/products?limit=100" % shop["shopId"])["items"]
+    for shop in call("GET", "/shops?pageSize=100")["items"]:
+        products = call("GET", "/shops/%s/products?pageSize=100" % shop["shopId"])["items"]
         pending = [p for p in products if args.force or not p.get("imageUrls")]
         if not pending:
             skipped += len(products)
@@ -285,6 +286,7 @@ def main():
                          "name": name,
                          "description": product.get("description", ""),
                          "category": product.get("category", ""),
+                         "unit": product.get("unit") or "kg",
                          "tags": product.get("tags") or [],
                          "imageUrls": [url],
                          "freshnessNote": product.get("freshnessNote", ""),
@@ -292,6 +294,7 @@ def main():
                          "price": product.get("price", 0),
                          "currency": product.get("currency") or "VND",
                          "status": product.get("status") or "published",
+                         "changeReason": "Cập nhật ảnh thực tế sản phẩm tại sạp",
                      })
                 attached += 1
             except RuntimeError as exc:
@@ -309,8 +312,8 @@ def seller_email(shop_id):
     """Owner login for a shop, read from the seeded accounts."""
     if not _owner_cache:
         try:
-            admin = login(ADMIN_EMAIL, ADMIN_PASSWORD)
-            for user in call("GET", "/admin/users?limit=500", token=admin).get("items", []):
+            admin = login(ADMIN_EMAIL, ADMIN_PASSWORD, admin=True)
+            for user in call("GET", "/admin/users?pageSize=500", token=admin).get("items", []):
                 _owner_cache[user.get("userId")] = user.get("email")
         except Exception:
             return None

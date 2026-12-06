@@ -43,7 +43,6 @@ import (
 	ipfspkg "vngrocery/pkg/ipfs"
 	mongopkg "vngrocery/pkg/mongodb"
 	vaultpkg "vngrocery/pkg/vault"
-	visionpkg "vngrocery/pkg/vision"
 )
 
 type vaultAccountKeyStore struct {
@@ -81,15 +80,10 @@ func main() {
 	}
 
 	jwtService := authservice.NewJWTService(cfg.JWTSecret, "vngrocery")
-	var visionScorer visionservice.ImageScorer = visionservice.NewService(nil)
-	if cfg.HasVisionProvider() {
-		var visionProvider visionservice.Provider = visionpkg.NewOpenAIClient(cfg)
-		if cfg.UsesHeuristicVision() {
-			visionProvider = visionpkg.NewEstimator()
-			log.Printf("vision scoring uses the offline %s estimator: colour and edge measurements, not a trained model", visionpkg.EstimatorProviderName)
-		}
-		visionScorer = visionservice.NewService(visionProvider)
-	}
+	// Freshness AI runs exclusively on Mobile via bundled ONNX; the server never
+	// invokes OpenAI or any server-side vision scorer.
+	var visionScorer visionservice.ImageScorer
+	log.Printf("server AI vision is disabled (on-device ONNX scoring only)")
 	var rateLimitStore middleware.RateLimitStore
 	var pledgeRepository repository.PledgeRepository
 	var buyerCheckRepository repository.BuyerCheckRepository
@@ -137,6 +131,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("failed to initialize MongoDB: %v", err)
 	}
+	mongorepo.EnsureIndexes(appCtx, mongoApp.Database)
 	defer func() {
 		if closeErr := mongoApp.Close(); closeErr != nil {
 			log.Printf("failed to close MongoDB resources: %v", closeErr)
@@ -194,9 +189,17 @@ func main() {
 	if auditSigner != nil {
 		auditLogger = auditQueryService
 	}
+	alertNotifier := alertpkg.NewMultiNotifier(
+		alertpkg.NewWebhookClient(cfg.AlertWebhookURL, time.Duration(mustParseInt(cfg.AlertTimeoutSec, 5))*time.Second),
+		alertpkg.NewSlackClient(cfg.AlertSlackWebhookURL, time.Duration(mustParseInt(cfg.AlertTimeoutSec, 5))*time.Second),
+		alertpkg.NewTelegramClient(cfg.AlertTelegramBotToken, cfg.AlertTelegramChatID, time.Duration(mustParseInt(cfg.AlertTimeoutSec, 5))*time.Second),
+		alertpkg.NewSMTPClient(cfg.AlertSMTPHost, cfg.AlertSMTPPort, cfg.AlertSMTPUsername, cfg.AlertSMTPPassword, cfg.AlertSMTPFrom, cfg.AlertSMTPTo),
+	)
 	integrityManager = integrityservice.NewService(pledgeRepository, nil, auditLogger)
 	integrityManager.SetShopRepository(shopRepository)
 	integrityManager.SetFreshnessReportRepository(productFreshnessReportRepository)
+	integrityManager.SetNotifier(alertAdapter{client: alertNotifier})
+	integrityManager.SetObserver(metrics)
 	if cfg.BesuEnabled {
 		besuClient := besupkg.NewClient(besupkg.Config{
 			RPCURL:          cfg.BesuRPCURL,
@@ -211,6 +214,8 @@ func main() {
 		integrityManager = integrityservice.NewService(pledgeRepository, besuClientAdapter{client: besuClient}, auditLogger)
 		integrityManager.SetShopRepository(shopRepository)
 		integrityManager.SetFreshnessReportRepository(productFreshnessReportRepository)
+		integrityManager.SetNotifier(alertAdapter{client: alertNotifier})
+		integrityManager.SetObserver(metrics)
 		if cfg.BesuWorkerEnabled {
 			integrityManager.StartBackground(appCtx, integrityservice.WorkerConfig{
 				PendingInterval: time.Duration(mustParseInt(cfg.BesuPendingIntervalSec, 3)) * time.Second,
@@ -220,15 +225,6 @@ func main() {
 			})
 		}
 	}
-	alertNotifier := alertpkg.NewMultiNotifier(
-		alertpkg.NewWebhookClient(cfg.AlertWebhookURL, time.Duration(mustParseInt(cfg.AlertTimeoutSec, 5))*time.Second),
-		alertpkg.NewSlackClient(cfg.AlertSlackWebhookURL, time.Duration(mustParseInt(cfg.AlertTimeoutSec, 5))*time.Second),
-		alertpkg.NewTelegramClient(cfg.AlertTelegramBotToken, cfg.AlertTelegramChatID, time.Duration(mustParseInt(cfg.AlertTimeoutSec, 5))*time.Second),
-		alertpkg.NewSMTPClient(cfg.AlertSMTPHost, cfg.AlertSMTPPort, cfg.AlertSMTPUsername, cfg.AlertSMTPPassword, cfg.AlertSMTPFrom, cfg.AlertSMTPTo),
-	)
-	integrityManager.SetEngagementRepository(engagementRepository)
-	integrityManager.SetNotifier(alertAdapter{client: alertNotifier})
-	integrityManager.SetObserver(metrics)
 	accountService := authservice.NewAccountService(
 		authUserRepository,
 		userRepository,
@@ -246,6 +242,7 @@ func main() {
 	productManager := productservice.NewService(productRepository, productFreshnessReportRepository, shopRepository, userRepository, auditLogger).
 		WithEventLog(eventLogRepository, auditLogger)
 	userAdminService := useradminservice.NewService(userRepository, authUserRepository, accountKeys, auditLogger)
+	userAdminService.SetRefreshTokenRepository(refreshTokenRepository)
 	shopManager := shopservice.NewService(shopRepository, pledgeRepository, buyerCheckRepository, shopReviewRepository, userRepository, auditLogger)
 	voucherManager := voucherservice.NewService(voucherRepository, userVoucherRepository, shopRepository)
 	sellerCommitService := sellerservice.NewService(pledgeRepository, shopRepository, productRepository, auditLogger)
@@ -258,6 +255,7 @@ func main() {
 		auditLogger,
 	)
 	// The trust score reads comments; the comment service writes them.
+	commentManager.SetFreshnessReportRepository(productFreshnessReportRepository)
 	shopManager.SetProductCommentRepository(productCommentRepository)
 	shopManager.SetPledgeIntegrityReader(integrityAdapter{service: integrityManager})
 	shopManager.SetShopIntegrityManager(integrityManager)
@@ -275,25 +273,20 @@ func main() {
 	settingsService := settingsservice.NewService(settingsRepository, auditLogger)
 	productManager.SetSettings(settingsService)
 	buyerCheckService.SetSettings(settingsService)
-	// The review queue re-scores every submitted freshness report from the stored
-	// image. Off unless both halves are present: without an image store there is
-	// nothing to re-score and without a scorer there is no second opinion, and in
-	// either case reports must stay pending rather than be marked verified on no
-	// evidence.
-	if ipfsClient != nil && cfg.HasVisionProvider() {
-		productManager.SetFreshnessReviewDeps(ipfsClient, visionScorer, integrityManager)
-		productManager.StartFreshnessReviewWorker(appCtx, time.Duration(mustParseInt(cfg.FreshnessReviewIntervalSec, 15))*time.Second)
-	} else {
-		log.Printf("freshness review queue is disabled (ipfs=%t vision=%t): reports stay pending and none will be anchored", ipfsClient != nil, cfg.HasVisionProvider())
-	}
+	// Wire IPFS and Besu anchoring without any server AI scorer: on-device ONNX
+	// freshness reports are verified & queued for Besu anchoring directly on creation,
+	// while manual reports wait for admin approval before anchoring.
+	productManager.SetFreshnessReviewDeps(ipfsClient, nil, integrityManager)
 	authMiddleware := middleware.NewAuthRequired(jwtService)
+	authMiddleware.SetUserRepository(userRepository)
 	adminMiddleware := middleware.NewAdminRequired(userRepository)
+	sellerMiddleware := middleware.NewSellerRequired(userRepository)
 	healthHandler := handler.NewHealthHandler()
 	docsHandler := handler.NewDocsHandler()
 	authHandler := handler.NewAuthHandler(accountService)
 	adminUserHandler := handler.NewAdminUserHandler(userAdminService)
 	settingsHandler := handler.NewSettingsHandler(settingsService)
-	adminStatsHandler := handler.NewAdminStatsHandler(adminstatsservice.NewService(
+	adminStatsManager := adminstatsservice.NewService(
 		userRepository,
 		shopRepository,
 		productRepository,
@@ -302,7 +295,9 @@ func main() {
 		productCommentRepository,
 		voucherRepository,
 		userVoucherRepository,
-	))
+	)
+	adminStatsManager.SetPledgeRepository(pledgeRepository)
+	adminStatsHandler := handler.NewAdminStatsHandler(adminStatsManager)
 	eventLogHandler := handler.NewEventLogHandler(auditQueryService)
 	productHandler := handler.NewProductHandler(productManager)
 	sellerHandler := handler.NewSellerHandler(visionScorer, sellerCommitService)
@@ -320,6 +315,9 @@ func main() {
 		buyerHandler.SetUploader(uploader)
 	}
 	mediaHandler := handler.NewMediaHandler(ipfsUploadAdapterOrNil(ipfsClient), uploadCfg)
+	if ipfsClient != nil {
+		mediaHandler.SetFetcher(ipfsClient)
+	}
 	mediaHandler.SetClipUploadConfig(handler.NewClipUploadConfigForRuntime(
 		int64(mustParseInt(cfg.MediaMaxClipBytes, 50<<20)),
 		splitCommaSeparated(cfg.MediaAllowedClipTypes),
@@ -327,14 +325,15 @@ func main() {
 	shopHandler := handler.NewShopHandler(shopManager)
 	commentHandler := handler.NewCommentHandler(commentManager)
 	voucherHandler := handler.NewVoucherHandler(voucherManager)
-	// Follows and hearts count towards nothing the seller controls, so they go
-	// on chain as a running total rather than being trusted from the database.
+	// Likes and follows are stored directly in MongoDB for instant UX without
+	// queuing blockchain transactions; Besu is reserved for pledges, shops,
+	// and verified freshness evidence.
 	engagementManager := engagementservice.NewService(
 		engagementRepository,
 		shopRepository,
 		productRepository,
 		auditLogger,
-		integrityManager,
+		nil,
 	)
 	engagementHandler := handler.NewEngagementHandler(engagementManager)
 
@@ -377,11 +376,12 @@ func main() {
 		NotificationHandler:       notificationHandler,
 		AuthMiddleware:            authMiddleware,
 		AdminMiddleware:           adminMiddleware,
+		SellerMiddleware:          sellerMiddleware,
 		Metrics:                   metrics,
 		RateLimitStore:            rateLimitStore,
 		RateLimitMaxRequests:      parseLimit(cfg.RateLimitMaxRequests, 120),
 		RateLimitWindow:           time.Duration(mustParseInt(cfg.RateLimitWindowSec, 60)) * time.Second,
-		AdminRateLimitMaxRequests: parseLimit(cfg.AdminRateLimitMaxRequests, 30),
+		AdminRateLimitMaxRequests: parseLimit(cfg.AdminRateLimitMaxRequests, 180),
 		AdminRateLimitWindow:      time.Duration(mustParseInt(cfg.AdminRateLimitWindowSec, 60)) * time.Second,
 	})
 
@@ -439,28 +439,30 @@ func (a ipfsUploadAdapter) AddBytes(ctx context.Context, filename string, data [
 
 func (a besuClientAdapter) CommitHash(ctx context.Context, recordID, dataHash string, timestamp time.Time, version int) (integrityservice.CommitResult, error) {
 	result, err := a.client.CommitHash(ctx, recordID, dataHash, timestamp, version)
-	if err != nil {
-		return integrityservice.CommitResult{}, err
-	}
-	return integrityservice.CommitResult{
+	mapped := integrityservice.CommitResult{
 		TxHash:      result.TxHash,
 		BlockNumber: result.BlockNumber,
 		BlockTime:   result.BlockTime,
 		Mined:       result.Mined,
-	}, nil
+	}
+	if err != nil {
+		return mapped, err
+	}
+	return mapped, nil
 }
 
 func (a besuClientAdapter) RevokeHash(ctx context.Context, recordID string, version int) (integrityservice.CommitResult, error) {
 	result, err := a.client.RevokeHash(ctx, recordID, version)
-	if err != nil {
-		return integrityservice.CommitResult{}, err
-	}
-	return integrityservice.CommitResult{
+	mapped := integrityservice.CommitResult{
 		TxHash:      result.TxHash,
 		BlockNumber: result.BlockNumber,
 		BlockTime:   result.BlockTime,
 		Mined:       result.Mined,
-	}, nil
+	}
+	if err != nil {
+		return mapped, err
+	}
+	return mapped, nil
 }
 
 func (a besuClientAdapter) Verify(ctx context.Context, recordID, dataHash string) (bool, error) {

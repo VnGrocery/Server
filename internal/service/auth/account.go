@@ -23,6 +23,7 @@ var (
 	ErrInvalidCredentials  = errors.New("invalid credentials")
 	ErrEmailTaken          = errors.New("email is already registered")
 	ErrAccountDeleted      = errors.New("account is deleted")
+	ErrAdminRequired       = errors.New("chỉ tài khoản quản trị viên (admin) mới được phép đăng nhập trang quản trị")
 	ErrInvalidRefreshToken = errors.New("invalid refresh token")
 	ErrInvalidResetToken   = errors.New("invalid password reset token")
 	ErrVersionConflict     = errors.New("version conflict")
@@ -99,6 +100,7 @@ type AuthResult struct {
 	FirstName    string
 	LastName     string
 	PublicKey    string
+	Version      int
 }
 
 type PasswordResetResult struct {
@@ -214,6 +216,12 @@ func (s *AccountService) Register(ctx context.Context, email, password, displayN
 		UpdatedAt:   now,
 	}
 	if err := s.users.Save(ctx, user); err != nil {
+		// Roll back partial auth_users row so the email is not permanently
+		// locked out on transient users-save errors.
+		authUser.Status = AccountStatusDeleted
+		authUser.EmailLower = ""
+		authUser.UpdatedAt = time.Now().UTC()
+		_ = s.authUsers.Save(ctx, authUser)
 		s.cleanupAccountKey(ctx, key.VaultPath)
 		return AuthResult{}, err
 	}
@@ -261,6 +269,46 @@ func (s *AccountService) Login(ctx context.Context, email, password string) (Aut
 	return s.issueAuthResult(ctx, principal, authUser.PublicKey, user)
 }
 
+// AdminLogin authenticates an administrator for the web admin console and
+// rejects non-admin accounts before issuing any access or refresh token.
+func (s *AccountService) AdminLogin(ctx context.Context, email, password string) (AuthResult, error) {
+	emailLower := strings.ToLower(strings.TrimSpace(email))
+	if emailLower == "" || password == "" {
+		return AuthResult{}, ErrInvalidCredentials
+	}
+	if s.authUsers == nil || s.users == nil || s.refreshTokens == nil || s.jwt == nil {
+		return AuthResult{}, fmt.Errorf("auth service is not configured")
+	}
+
+	authUser, err := s.authUsers.GetByEmail(ctx, emailLower)
+	if err != nil || authUser.UserID == "" {
+		return AuthResult{}, ErrInvalidCredentials
+	}
+	if authUser.Status != AccountStatusActive {
+		return AuthResult{}, ErrAccountDeleted
+	}
+	if authUser.PasswordHash == "" {
+		return AuthResult{}, ErrInvalidCredentials
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(authUser.PasswordHash), []byte(password)); err != nil {
+		return AuthResult{}, ErrInvalidCredentials
+	}
+
+	user, err := s.users.GetByID(ctx, authUser.UserID)
+	if err != nil || user.UserID == "" {
+		return AuthResult{}, ErrInvalidCredentials
+	}
+	if user.Status != AccountStatusActive {
+		return AuthResult{}, ErrAccountDeleted
+	}
+	if !strings.EqualFold(strings.TrimSpace(user.Role), "admin") {
+		return AuthResult{}, ErrAdminRequired
+	}
+
+	principal := Principal{UserID: authUser.UserID, Email: emailLower, Role: user.Role}
+	return s.issueAuthResult(ctx, principal, authUser.PublicKey, user)
+}
+
 func (s *AccountService) GoogleLogin(ctx context.Context, googleIDToken string) (AuthResult, error) {
 	if strings.TrimSpace(googleIDToken) == "" {
 		return AuthResult{}, ErrInvalidCredentials
@@ -285,6 +333,32 @@ func (s *AccountService) GoogleLogin(ctx context.Context, googleIDToken string) 
 
 	authUser, err := s.authUsers.GetByGoogleSub(ctx, googleSub)
 	if err != nil || authUser.UserID == "" {
+		// Link to an existing active email account before creating a duplicate.
+		if emailLower != "" {
+			if byEmail, emailErr := s.authUsers.GetByEmail(ctx, emailLower); emailErr == nil && byEmail.UserID != "" {
+				if byEmail.Status != AccountStatusActive {
+					return AuthResult{}, ErrAccountDeleted
+				}
+				byEmail.GoogleSub = googleSub
+				hasGoogle := false
+				for _, p := range byEmail.Providers {
+					if strings.EqualFold(p, "google") {
+						hasGoogle = true
+						break
+					}
+				}
+				if !hasGoogle {
+					byEmail.Providers = append(byEmail.Providers, "google")
+				}
+				byEmail.UpdatedAt = time.Now().UTC()
+				if err := s.authUsers.Save(ctx, byEmail); err != nil {
+					return AuthResult{}, err
+				}
+				authUser = byEmail
+			}
+		}
+	}
+	if authUser.UserID == "" {
 		userID := s.authUsers.NewUserID()
 		now := time.Now().UTC()
 		role := s.roleForNewUser(emailLower)
@@ -320,6 +394,11 @@ func (s *AccountService) GoogleLogin(ctx context.Context, googleIDToken string) 
 			CreatedAt:   now,
 			UpdatedAt:   now,
 		}); err != nil {
+			authUser.Status = AccountStatusDeleted
+			authUser.EmailLower = ""
+			authUser.GoogleSub = ""
+			authUser.UpdatedAt = time.Now().UTC()
+			_ = s.authUsers.Save(ctx, authUser)
 			s.cleanupAccountKey(ctx, key.VaultPath)
 			return AuthResult{}, err
 		}
@@ -400,6 +479,16 @@ func (s *AccountService) Refresh(ctx context.Context, refreshToken string) (Auth
 	}
 	if user.Status != AccountStatusActive {
 		return AuthResult{}, ErrAccountDeleted
+	}
+
+	// Rotate refresh tokens on use so a stolen token cannot be replayed after
+	// the legitimate session has moved on.
+	now := time.Now().UTC()
+	stored.Status = RefreshTokenStatusRevoked
+	stored.RevokedAt = &now
+	stored.UpdatedAt = now
+	if err := s.refreshTokens.Save(ctx, stored); err != nil {
+		return AuthResult{}, err
 	}
 
 	return s.issueAuthResult(ctx, Principal{UserID: authUser.UserID, Email: authUser.EmailLower, Role: user.Role}, authUser.PublicKey, user)
@@ -561,6 +650,7 @@ func (s *AccountService) issueAuthResult(ctx context.Context, principal Principa
 		FirstName:    strings.TrimSpace(user.FirstName),
 		LastName:     strings.TrimSpace(user.LastName),
 		PublicKey:    publicKey,
+		Version:      user.Version,
 	}, nil
 }
 
@@ -615,13 +705,21 @@ func (s *AccountService) UpdateMe(ctx context.Context, input UpdateProfileInput)
 		return domain.User{}, fmt.Errorf("%w: at least one profile field is required", ErrInvalidCredentials)
 	}
 
+	now := time.Now().UTC()
 	user.FirstName = firstName
 	user.LastName = lastName
 	user.DisplayName = displayName
 	user.Version++
-	user.UpdatedAt = time.Now().UTC()
+	user.UpdatedAt = now
 	if err := s.users.Save(ctx, user); err != nil {
 		return domain.User{}, err
+	}
+	if s.authUsers != nil {
+		if authUser, authErr := s.authUsers.GetByID(ctx, userID); authErr == nil && authUser.UserID != "" {
+			authUser.Version = user.Version
+			authUser.UpdatedAt = now
+			_ = s.authUsers.Save(ctx, authUser)
+		}
 	}
 
 	return user, nil
@@ -643,31 +741,37 @@ func (s *AccountService) Delete(ctx context.Context, userID string, expectedVers
 	if err != nil {
 		return DeleteResult{}, err
 	}
-	if authUser.Version != expectedVersion {
-		return DeleteResult{}, ErrVersionConflict
-	}
 	user, err := s.users.GetByID(ctx, userID)
 	if err != nil {
 		return DeleteResult{}, err
+	}
+	if authUser.Version != expectedVersion && user.Version != expectedVersion {
+		return DeleteResult{}, ErrVersionConflict
 	}
 	if authUser.Status == AccountStatusDeleted && user.Status == AccountStatusDeleted {
 		return DeleteResult{UserID: userID, Status: AccountStatusDeleted}, nil
 	}
 
 	now := time.Now().UTC()
+	nextVersion := authUser.Version
+	if user.Version > nextVersion {
+		nextVersion = user.Version
+	}
+	nextVersion++
 	authUser.Status = AccountStatusDeleted
-	authUser.Version++
+	authUser.Version = nextVersion
 	authUser.UpdatedAt = now
 	if err := s.authUsers.Save(ctx, authUser); err != nil {
 		return DeleteResult{}, err
 	}
 
 	user.Status = AccountStatusDeleted
-	user.Version++
+	user.Version = nextVersion
 	user.UpdatedAt = now
 	if err := s.users.Save(ctx, user); err != nil {
 		return DeleteResult{}, err
 	}
+	s.revokeAllRefreshTokens(ctx, userID, now)
 
 	if s.audit != nil {
 		if err := s.audit.Log(ctx, audit.Input{
@@ -702,6 +806,76 @@ func (s *AccountService) cleanupAccountKey(ctx context.Context, vaultPath string
 	_ = s.keys.DeleteAccountKey(ctx, vaultPath)
 }
 
+type refreshTokenBulkRevoker interface {
+	RevokeByUserID(ctx context.Context, userID string, revokedAt time.Time) error
+}
+
+func (s *AccountService) revokeAllRefreshTokens(ctx context.Context, userID string, now time.Time) {
+	if s.refreshTokens == nil || strings.TrimSpace(userID) == "" {
+		return
+	}
+	if revoker, ok := s.refreshTokens.(refreshTokenBulkRevoker); ok {
+		_ = revoker.RevokeByUserID(ctx, userID, now)
+	}
+}
+
+// BecomeSeller lets an active buyer opt into opening a stall in-app instead of
+// waiting for manual admin intervention. Admins retain their admin role.
+func (s *AccountService) BecomeSeller(ctx context.Context, userID string) (AuthResult, error) {
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return AuthResult{}, ErrInvalidCredentials
+	}
+	if s.authUsers == nil || s.users == nil || s.refreshTokens == nil || s.jwt == nil {
+		return AuthResult{}, fmt.Errorf("auth service is not configured")
+	}
+
+	authUser, err := s.authUsers.GetByID(ctx, userID)
+	if err != nil || authUser.UserID == "" {
+		return AuthResult{}, ErrInvalidCredentials
+	}
+	if authUser.Status != AccountStatusActive {
+		return AuthResult{}, ErrAccountDeleted
+	}
+	user, err := s.users.GetByID(ctx, userID)
+	if err != nil || user.UserID == "" {
+		return AuthResult{}, ErrInvalidCredentials
+	}
+	if user.Status != AccountStatusActive {
+		return AuthResult{}, ErrAccountDeleted
+	}
+
+	if strings.EqualFold(strings.TrimSpace(user.Role), "user") || strings.TrimSpace(user.Role) == "" {
+		before := user
+		now := time.Now().UTC()
+		user.Role = "seller"
+		user.Version++
+		user.UpdatedAt = now
+		if err := s.users.Save(ctx, user); err != nil {
+			return AuthResult{}, err
+		}
+		authUser.Version = user.Version
+		authUser.UpdatedAt = now
+		_ = s.authUsers.Save(ctx, authUser)
+		if s.audit != nil {
+			_ = s.audit.Log(ctx, audit.Input{
+				ActorUserID:     userID,
+				ResourceType:    "account",
+				ResourceID:      userID,
+				ResourceVersion: user.Version,
+				Action:          "account.became_seller",
+				Status:          "updated",
+				PublicKey:       authUser.PublicKey,
+				KeyAlgorithm:    authUser.KeyAlgorithm,
+				SignerVaultKey:  authUser.VaultKeyPath,
+				Payload:         audit.MutationPayload{Before: before, After: user},
+			})
+		}
+	}
+
+	return s.issueAuthResult(ctx, Principal{UserID: authUser.UserID, Email: authUser.EmailLower, Role: user.Role}, authUser.PublicKey, user)
+}
+
 func newRefreshToken() (string, error) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
@@ -727,10 +901,25 @@ func (s *AccountService) updatePassword(ctx context.Context, authUser domain.Aut
 
 	authUser.PasswordHash = string(passwordHash)
 	authUser.Version++
-	authUser.UpdatedAt = time.Now().UTC()
+	now := time.Now().UTC()
+	authUser.UpdatedAt = now
 	if err := s.authUsers.Save(ctx, authUser); err != nil {
 		return err
 	}
+	if s.users != nil {
+		if user, userErr := s.users.GetByID(ctx, authUser.UserID); userErr == nil && user.UserID != "" {
+			if authUser.Version > user.Version {
+				user.Version = authUser.Version
+			} else {
+				user.Version++
+				authUser.Version = user.Version
+				_ = s.authUsers.Save(ctx, authUser)
+			}
+			user.UpdatedAt = now
+			_ = s.users.Save(ctx, user)
+		}
+	}
+	s.revokeAllRefreshTokens(ctx, authUser.UserID, now)
 	if s.audit == nil {
 		return nil
 	}

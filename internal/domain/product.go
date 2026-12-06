@@ -144,6 +144,7 @@ type Product struct {
 	FreshnessNote     string     `firestore:"freshnessNote"`
 	FreshnessScore    float64    `firestore:"freshnessScore"`
 	Price             float64    `firestore:"price"`
+	Unit              string     `firestore:"unit"`
 	Currency          string     `firestore:"currency"`
 	Status            string     `firestore:"status"`
 	Version           int        `firestore:"version"`

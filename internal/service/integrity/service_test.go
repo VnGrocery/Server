@@ -350,24 +350,83 @@ func TestVerifyPledgeHashMatchesCurrentPledgeHash(t *testing.T) {
 }
 
 func TestGetPledgeIntegrityUsesLatestWithoutVerifyCall(t *testing.T) {
+	now := time.Date(2026, 4, 9, 10, 0, 0, 0, time.UTC)
+	pledge := domain.Pledge{
+		PledgeID:          "pledge-1",
+		ShopID:            "shop-1",
+		CreatedByUserID:   "user-1",
+		Status:            "committed",
+		Version:           1,
+		Score:             8.5,
+		Category:          "vegetables",
+		Confidence:        0.92,
+		ImageHash:         "img-hash-1",
+		ChainAnchorStatus: ChainAnchorStatusAnchored,
+		IntegrityStatus:   IntegrityStatusAnchored,
+		CreatedAt:         now,
+		UpdatedAt:         now,
+	}
+	hash, err := HashPledge(pledge)
+	if err != nil {
+		t.Fatalf("hash pledge: %v", err)
+	}
+	pledge.DataHash = hash
+
 	service := NewService(nil, chainStub{
 		latest: func(ctx context.Context, recordID string) (LatestRecord, error) {
-			return LatestRecord{DataHash: "aaaa", Version: 1, IsPresent: true}, nil
+			return LatestRecord{DataHash: hash, Version: 1, IsPresent: true}, nil
 		},
 	}, nil)
 
-	view, err := service.GetPledgeIntegrity(context.Background(), domain.Pledge{
-		PledgeID:          "pledge-1",
-		ShopID:            "shop-1",
-		DataHash:          "aaaa",
-		ChainAnchorStatus: ChainAnchorStatusAnchored,
-		IntegrityStatus:   IntegrityStatusAnchored,
-		UpdatedAt:         time.Now().UTC(),
-	})
+	view, err := service.GetPledgeIntegrity(context.Background(), pledge)
 	if err != nil {
 		t.Fatalf("expected nil error, got %v", err)
 	}
 	if !view.OnChainMatch {
 		t.Fatalf("expected on-chain match, got %#v", view)
+	}
+}
+
+func TestVerifyPledgeDetectsDatabaseTampering(t *testing.T) {
+	now := time.Date(2026, 4, 9, 10, 0, 0, 0, time.UTC)
+	original := domain.Pledge{
+		PledgeID:          "pledge-tamper-1",
+		ShopID:            "shop-1",
+		CreatedByUserID:   "user-1",
+		Status:            "committed",
+		Version:           1,
+		Score:             6.2,
+		Category:          "vegetables",
+		Confidence:        0.88,
+		ImageHash:         "img-hash-1",
+		ChainAnchorStatus: ChainAnchorStatusAnchored,
+		IntegrityStatus:   IntegrityStatusAnchored,
+		CreatedAt:         now,
+		UpdatedAt:         now,
+	}
+	hash, err := HashPledge(original)
+	if err != nil {
+		t.Fatalf("hash pledge: %v", err)
+	}
+	tampered := original
+	tampered.DataHash = hash
+	// Someone edited the score directly in MongoDB without touching DataHash.
+	tampered.Score = 9.8
+
+	service := NewService(nil, chainStub{
+		latest: func(ctx context.Context, recordID string) (LatestRecord, error) {
+			return LatestRecord{DataHash: hash, Version: 1, IsPresent: true}, nil
+		},
+	}, nil)
+
+	view, err := service.GetPledgeIntegrity(context.Background(), tampered)
+	if err != nil {
+		t.Fatalf("expected nil error, got %v", err)
+	}
+	if view.OnChainMatch {
+		t.Fatalf("expected tampered DB record to fail on-chain match: %#v", view)
+	}
+	if view.IntegrityStatus != IntegrityStatusMismatchDetected || view.MismatchReason != "record_tampered" {
+		t.Fatalf("expected mismatch_detected / record_tampered, got %#v", view)
 	}
 }

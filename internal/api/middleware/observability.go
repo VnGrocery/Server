@@ -156,6 +156,13 @@ func (s *memoryRateLimitStore) Allow(ctx context.Context, key string, maxRequest
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
+	if len(s.clients) > 2048 {
+		for existingKey, existing := range s.clients {
+			if now.Sub(existing.windowStart) >= window {
+				delete(s.clients, existingKey)
+			}
+		}
+	}
 	entry := s.clients[key]
 	if now.Sub(entry.windowStart) >= window {
 		entry = rateLimitEntry{windowStart: now}
@@ -217,12 +224,16 @@ func RateLimit(maxRequests int, window time.Duration) gin.HandlerFunc {
 }
 
 func RateLimitWithStore(store RateLimitStore, maxRequests int, window time.Duration, metrics *Metrics) gin.HandlerFunc {
+	return RateLimitWithKeyPrefix(store, "", maxRequests, window, metrics)
+}
+
+func RateLimitWithKeyPrefix(store RateLimitStore, keyPrefix string, maxRequests int, window time.Duration, metrics *Metrics) gin.HandlerFunc {
 	if store == nil {
 		store = NewMemoryRateLimitStore()
 	}
 
 	return func(c *gin.Context) {
-		if maxRequests <= 0 || window <= 0 {
+		if maxRequests <= 0 || window <= 0 || c.Request.Method == http.MethodOptions {
 			c.Next()
 			return
 		}
@@ -230,6 +241,9 @@ func RateLimitWithStore(store RateLimitStore, maxRequests int, window time.Durat
 		key := c.ClientIP()
 		if principal, ok := GetPrincipal(c); ok && principal.UserID != "" {
 			key = "user:" + principal.UserID
+		}
+		if keyPrefix != "" {
+			key = keyPrefix + key
 		}
 		allowed, retryAfter, err := store.Allow(c.Request.Context(), key, maxRequests, window)
 		if err != nil {

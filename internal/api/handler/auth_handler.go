@@ -3,7 +3,10 @@ package handler
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
+	"os"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -50,10 +53,14 @@ func (h *AuthHandler) Me(c *gin.Context) {
 		return
 	}
 
+	role := strings.TrimSpace(user.Role)
+	if role == "" {
+		role = principal.Role
+	}
 	c.JSON(http.StatusOK, dto.MeResponse{
 		UserID:      principal.UserID,
 		Email:       principal.Email,
-		Role:        principal.Role,
+		Role:        role,
 		DisplayName: user.DisplayName,
 		FirstName:   user.FirstName,
 		LastName:    user.LastName,
@@ -87,6 +94,10 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid JSON payload"})
 		return
 	}
+	if request.AdminOnly {
+		h.handleAdminLogin(c, request.Email, request.Password)
+		return
+	}
 
 	result, err := h.accounts.Login(c.Request.Context(), request.Email, request.Password)
 	if err != nil {
@@ -96,6 +107,58 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		} else if errors.Is(err, authservice.ErrAccountDeleted) {
 			status = http.StatusForbidden
 		} else {
+			status = http.StatusInternalServerError
+		}
+		c.JSON(status, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, toAuthTokenResponse(result))
+}
+
+func (h *AuthHandler) AdminLogin(c *gin.Context) {
+	var request dto.LoginRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid JSON payload"})
+		return
+	}
+	h.handleAdminLogin(c, request.Email, request.Password)
+}
+
+func (h *AuthHandler) handleAdminLogin(c *gin.Context, email, password string) {
+	adminAuth, ok := h.accounts.(interface {
+		AdminLogin(ctx context.Context, email, password string) (authservice.AuthResult, error)
+	})
+	if !ok {
+		// Fallback when a stub AccountUsecase does not implement AdminLogin directly.
+		result, err := h.accounts.Login(c.Request.Context(), email, password)
+		if err != nil {
+			status := http.StatusUnauthorized
+			if errors.Is(err, authservice.ErrAccountDeleted) {
+				status = http.StatusForbidden
+			} else if !errors.Is(err, authservice.ErrInvalidCredentials) {
+				status = http.StatusInternalServerError
+			}
+			c.JSON(status, gin.H{"error": err.Error()})
+			return
+		}
+		if !strings.EqualFold(strings.TrimSpace(result.Principal.Role), "admin") {
+			c.JSON(http.StatusForbidden, gin.H{"error": authservice.ErrAdminRequired.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, toAuthTokenResponse(result))
+		return
+	}
+
+	result, err := adminAuth.AdminLogin(c.Request.Context(), email, password)
+	if err != nil {
+		status := http.StatusUnauthorized
+		switch {
+		case errors.Is(err, authservice.ErrInvalidCredentials):
+			status = http.StatusUnauthorized
+		case errors.Is(err, authservice.ErrAccountDeleted), errors.Is(err, authservice.ErrAdminRequired):
+			status = http.StatusForbidden
+		default:
 			status = http.StatusInternalServerError
 		}
 		c.JSON(status, gin.H{"error": err.Error()})
@@ -237,14 +300,50 @@ func (h *AuthHandler) ForgotPassword(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid JSON payload"})
 		return
 	}
+	if strings.TrimSpace(request.Email) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "email is required"})
+		return
+	}
 
 	result, err := h.accounts.RequestPasswordReset(c.Request.Context(), request.Email)
 	if err != nil {
+		// Prevent account enumeration: an unknown or inactive email returns the
+		// exact same generic acknowledgment as a valid one.
+		if errors.Is(err, authservice.ErrInvalidCredentials) {
+			c.JSON(http.StatusOK, dto.PasswordResetResponse{Status: "reset_requested"})
+			return
+		}
 		c.JSON(authStatus(err), gin.H{"error": err.Error()})
 		return
 	}
 
-	c.JSON(http.StatusOK, dto.PasswordResetResponse{Status: "reset_requested", ResetToken: result.ResetToken})
+	// Never expose resetToken in the HTTP response (prevents unauthenticated
+	// account takeover). In local dev without SMTP, log it server-side only.
+	if result.ResetToken != "" && !strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production") {
+		log.Printf("[dev] password reset token issued for %s: %s", strings.TrimSpace(request.Email), result.ResetToken)
+	}
+	c.JSON(http.StatusOK, dto.PasswordResetResponse{Status: "reset_requested"})
+}
+
+func (h *AuthHandler) BecomeSeller(c *gin.Context) {
+	principal, ok := middleware.GetPrincipal(c)
+	if !ok {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "authenticated principal was not found in request context"})
+		return
+	}
+	upgrader, ok := h.accounts.(interface {
+		BecomeSeller(ctx context.Context, userID string) (authservice.AuthResult, error)
+	})
+	if !ok {
+		c.JSON(http.StatusNotImplemented, gin.H{"error": "seller onboarding is not configured"})
+		return
+	}
+	result, err := upgrader.BecomeSeller(c.Request.Context(), principal.UserID)
+	if err != nil {
+		c.JSON(authStatus(err), gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, toAuthTokenResponse(result))
 }
 
 func (h *AuthHandler) ResetPassword(c *gin.Context) {
@@ -294,6 +393,10 @@ func (h *AuthHandler) DeleteMe(c *gin.Context) {
 }
 
 func toAuthTokenResponse(result authservice.AuthResult) dto.AuthTokenResponse {
+	version := result.Version
+	if version <= 0 {
+		version = 1
+	}
 	return dto.AuthTokenResponse{
 		AccessToken:  result.AccessToken,
 		RefreshToken: result.RefreshToken,
@@ -304,6 +407,7 @@ func toAuthTokenResponse(result authservice.AuthResult) dto.AuthTokenResponse {
 		FirstName:    result.FirstName,
 		LastName:     result.LastName,
 		PublicKey:    result.PublicKey,
+		Version:      version,
 	}
 }
 

@@ -60,6 +60,9 @@ type CreateInput struct {
 	Name        string
 	Description string
 	Address     string
+	Phone       string
+	Zalo        string
+	OpenHours   string
 	Latitude    float64
 	Longitude   float64
 }
@@ -76,6 +79,9 @@ type UpdateInput struct {
 	Name        string
 	Description string
 	Address     string
+	Phone       string
+	Zalo        string
+	OpenHours   string
 	Latitude    float64
 	Longitude   float64
 
@@ -284,35 +290,35 @@ func buildProofBundle(pledge domain.Pledge, integrity PledgeIntegrityView) Pledg
 	switch {
 	case integrity.IntegrityStatus == "mismatch_detected":
 		bundle.ProofStatus = "warning"
-		bundle.ProofHeadline = "Phat hien sai lech du lieu"
-		bundle.ProofSummary = "Du lieu hien tai khong con khop voi ban ghi da duoc neo len blockchain."
+		bundle.ProofHeadline = "Phát hiện sai lệch dữ liệu"
+		bundle.ProofSummary = "Dữ liệu hiện tại không còn khớp với bản ghi đã được neo lên blockchain."
 		bundle.RecommendedActions = []string{"show_warning", "contact_admin", "consider_reanchor"}
 	case integrity.IntegrityStatus == "revoked":
 		bundle.ProofStatus = "revoked"
-		bundle.ProofHeadline = "Cam ket da bi thu hoi"
-		bundle.ProofSummary = "Ban ghi nay da bi thu hoi tren lop integrity va khong con duoc xem la cam ket hop le."
+		bundle.ProofHeadline = "Cam kết đã bị thu hồi"
+		bundle.ProofSummary = "Bản ghi này đã bị thu hồi trên lớp xác thực và không còn được xem là cam kết hợp lệ."
 		bundle.RecommendedActions = []string{"hide_trust_badge", "show_revoked_state"}
 	case integrity.ChainAnchorStatus != "anchored":
 		bundle.ProofStatus = "pending"
-		bundle.ProofHeadline = "Dang cho neo len blockchain"
-		bundle.ProofSummary = "Cam ket da duoc tao nhung chua hoan tat viec neo hash len blockchain."
+		bundle.ProofHeadline = "Đang chờ neo lên blockchain"
+		bundle.ProofSummary = "Cam kết đã được tạo và đang chờ xác nhận bản ghi lên blockchain."
 		bundle.RecommendedActions = []string{"show_pending_badge", "retry_later"}
 	case integrity.OnChainMatch:
 		bundle.ProofStatus = "verified"
-		bundle.ProofHeadline = "Cam ket da duoc xac thuc"
-		bundle.ProofSummary = "Hash du lieu trong co so du lieu trung khop voi ban ghi da duoc neo len blockchain."
+		bundle.ProofHeadline = "Cam kết đã được xác thực"
+		bundle.ProofSummary = "Mã băm dữ liệu trong cơ sở dữ liệu trùng khớp hoàn toàn với bản ghi trên blockchain."
 		bundle.RecommendedActions = []string{"show_verified_badge"}
 	default:
 		bundle.ProofStatus = "unknown"
-		bundle.ProofHeadline = "Chua xac thuc duoc"
-		bundle.ProofSummary = "He thong chua co du thong tin de ket luan trang thai integrity cua cam ket nay."
+		bundle.ProofHeadline = "Chưa xác thực được"
+		bundle.ProofSummary = "Hệ thống chưa có đủ thông tin để kết luận trạng thái minh bạch của cam kết này."
 		bundle.RecommendedActions = []string{"show_neutral_state"}
 	}
 
 	if integrity.ProvidedDataHash != "" && !integrity.ProvidedHashMatch {
 		bundle.ProofStatus = "warning"
-		bundle.ProofHeadline = "Hash doi chieu khong khop"
-		bundle.ProofSummary = "Hash duoc cung cap khong trung voi ban ghi pledge hien tai."
+		bundle.ProofHeadline = "Mã băm đối chiếu không khớp"
+		bundle.ProofSummary = "Mã băm được cung cấp không trùng với bản ghi cam kết hiện tại."
 		bundle.RecommendedActions = []string{"show_warning", "refresh_record"}
 	}
 
@@ -370,7 +376,18 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Shop, e
 	if err := validate(input.OwnerUserID, input.Name, input.Address, input.Latitude, input.Longitude); err != nil {
 		return domain.Shop{}, err
 	}
-	if !canOpenShop(input.OwnerRole) {
+	ownerRole := input.OwnerRole
+	if s.users != nil {
+		if dbUser, userErr := s.users.GetByID(ctx, strings.TrimSpace(input.OwnerUserID)); userErr == nil && dbUser.UserID != "" {
+			if !strings.EqualFold(strings.TrimSpace(dbUser.Status), "active") && strings.TrimSpace(dbUser.Status) != "" {
+				return domain.Shop{}, ErrForbidden
+			}
+			if strings.TrimSpace(dbUser.Role) != "" {
+				ownerRole = dbUser.Role
+			}
+		}
+	}
+	if !canOpenShop(ownerRole) {
 		return domain.Shop{}, ErrSellerRoleRequired
 	}
 	if s.shops == nil {
@@ -393,6 +410,9 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Shop, e
 		Name:        strings.TrimSpace(input.Name),
 		Description: strings.TrimSpace(input.Description),
 		Address:     strings.TrimSpace(input.Address),
+		Phone:       strings.TrimSpace(input.Phone),
+		Zalo:        strings.TrimSpace(input.Zalo),
+		OpenHours:   strings.TrimSpace(input.OpenHours),
 		Latitude:    input.Latitude,
 		Longitude:   input.Longitude,
 		Status:      ShopStatusActive,
@@ -449,6 +469,9 @@ func (s *Service) Update(ctx context.Context, input UpdateInput) (domain.Shop, e
 	if existing.Status == ShopStatusDeleted {
 		return domain.Shop{}, ErrNotFound
 	}
+	if strings.TrimSpace(existing.Status) != "" && existing.Status != ShopStatusActive {
+		return domain.Shop{}, ErrForbidden
+	}
 	if input.ExpectedVersion <= 0 || existing.Version != input.ExpectedVersion {
 		return domain.Shop{}, ErrVersionConflict
 	}
@@ -456,11 +479,21 @@ func (s *Service) Update(ctx context.Context, input UpdateInput) (domain.Shop, e
 	existing.Name = strings.TrimSpace(input.Name)
 	existing.Description = strings.TrimSpace(input.Description)
 	existing.Address = strings.TrimSpace(input.Address)
+	existing.Phone = strings.TrimSpace(input.Phone)
+	existing.Zalo = strings.TrimSpace(input.Zalo)
+	existing.OpenHours = strings.TrimSpace(input.OpenHours)
 	existing.Latitude = input.Latitude
 	existing.Longitude = input.Longitude
 	existing.CommentModeration = input.CommentModeration
 	existing.Version++
 	existing.UpdatedAt = s.now().UTC()
+	if s.shopIntegrity != nil {
+		prepared, prepErr := s.shopIntegrity.PrepareShop(existing)
+		if prepErr != nil {
+			return domain.Shop{}, prepErr
+		}
+		existing = prepared
+	}
 
 	if err := s.shops.Save(ctx, existing); err != nil {
 		return domain.Shop{}, err
@@ -508,6 +541,13 @@ func (s *Service) Delete(ctx context.Context, input DeleteInput) (domain.Shop, e
 	existing.Status = ShopStatusDeleted
 	existing.Version++
 	existing.UpdatedAt = s.now().UTC()
+	if s.shopIntegrity != nil {
+		prepared, prepErr := s.shopIntegrity.PrepareShop(existing)
+		if prepErr != nil {
+			return domain.Shop{}, prepErr
+		}
+		existing = prepared
+	}
 	if err := s.shops.Save(ctx, existing); err != nil {
 		return domain.Shop{}, err
 	}
@@ -554,6 +594,13 @@ func (s *Service) Moderate(ctx context.Context, input ModerateInput) (domain.Sho
 	existing.ModerationNote = strings.TrimSpace(input.ModerationNote)
 	existing.ModeratedAt = &now
 	existing.UpdatedAt = now
+	if s.shopIntegrity != nil {
+		prepared, prepErr := s.shopIntegrity.PrepareShop(existing)
+		if prepErr != nil {
+			return domain.Shop{}, prepErr
+		}
+		existing = prepared
+	}
 
 	if err := s.shops.Save(ctx, existing); err != nil {
 		return domain.Shop{}, err
@@ -567,7 +614,7 @@ func (s *Service) Moderate(ctx context.Context, input ModerateInput) (domain.Sho
 	notificationsvc.Notify(ctx, s.notifier, notificationsvc.CreateInput{
 		UserID:       existing.OwnerUserID,
 		Kind:         domain.NotificationShopModerated,
-		Title:        fmt.Sprintf("Cửa hàng %q: %s", existing.Name, existing.Status),
+		Title:        fmt.Sprintf("Cửa hàng %q: %s", existing.Name, vietnameseShopStatus(existing.Status)),
 		Body:         existing.ModerationNote,
 		ResourceType: "shop",
 		ResourceID:   existing.ShopID,
@@ -591,6 +638,23 @@ func (s *Service) GetByID(ctx context.Context, shopID string) (ShopView, error) 
 		return ShopView{}, ErrNotFound
 	}
 
+	return s.buildShopView(ctx, shop)
+}
+
+func (s *Service) AdminGetByID(ctx context.Context, actorUserID, shopID string) (ShopView, error) {
+	if strings.TrimSpace(shopID) == "" {
+		return ShopView{}, fmt.Errorf("%w: shopId is required", ErrInvalidShop)
+	}
+	if s.shops == nil || s.users == nil {
+		return ShopView{}, fmt.Errorf("shop admin dependencies are not configured")
+	}
+	if err := s.ensureAdmin(ctx, actorUserID); err != nil {
+		return ShopView{}, err
+	}
+	shop, err := s.shops.GetByID(ctx, strings.TrimSpace(shopID))
+	if err != nil || shop.ShopID == "" {
+		return ShopView{}, fmt.Errorf("%w: %v", ErrNotFound, err)
+	}
 	return s.buildShopView(ctx, shop)
 }
 
@@ -631,6 +695,9 @@ func (s *Service) Review(ctx context.Context, input ReviewInput) (domain.ShopRev
 	}
 	if shop.Status != ShopStatusActive {
 		return domain.ShopReview{}, fmt.Errorf("%w: shop is not open for reviews", ErrInvalidShop)
+	}
+	if strings.TrimSpace(shop.OwnerUserID) != "" && strings.TrimSpace(shop.OwnerUserID) == strings.TrimSpace(input.ReviewerUserID) {
+		return domain.ShopReview{}, ErrForbidden
 	}
 
 	now := s.now().UTC()
@@ -1129,18 +1196,23 @@ func (s *Service) buildShopView(ctx context.Context, shop domain.Shop) (ShopView
 	var pledges []domain.Pledge
 	var reviews []domain.ShopReview
 	var checks []domain.BuyerCheck
+	var allPledges []domain.Pledge
 	if s.pledges != nil {
 		var err error
-		pledges, err = s.pledges.ListByShopID(ctx, shop.ShopID)
+		allPledges, err = s.pledges.ListByShopID(ctx, shop.ShopID)
 		if err != nil {
 			return ShopView{}, err
 		}
+		pledges = make([]domain.Pledge, 0, len(allPledges))
+		for _, pledge := range allPledges {
+			if pledge.IntegrityStatus == "mismatch_detected" || pledge.IntegrityStatus == "revoked" {
+				continue
+			}
+			pledges = append(pledges, pledge)
+		}
 		if len(pledges) > 0 {
 			latest := pledges[0]
-			lastCommittedAt := latest.CommittedAt
-			if lastCommittedAt.IsZero() {
-				lastCommittedAt = latest.CreatedAt
-			}
+			lastCommittedAt := pledgeActivityTime(latest)
 			shopView.TrustSummary = TrustSummary{
 				HasPledges:         true,
 				PledgeCount:        len(pledges),
@@ -1154,10 +1226,16 @@ func (s *Service) buildShopView(ctx context.Context, shop domain.Shop) (ShopView
 		}
 	}
 	if s.reviews != nil {
-		var err error
-		reviews, err = s.reviews.ListByShopID(ctx, shop.ShopID)
+		allReviews, err := s.reviews.ListByShopID(ctx, shop.ShopID)
 		if err != nil {
 			return ShopView{}, err
+		}
+		reviews = make([]domain.ShopReview, 0, len(allReviews))
+		for _, review := range allReviews {
+			if review.Status != "" && review.Status != ReviewStatusActive {
+				continue
+			}
+			reviews = append(reviews, review)
 		}
 		if len(reviews) > 0 {
 			totalRating := 0
@@ -1185,7 +1263,7 @@ func (s *Service) buildShopView(ctx context.Context, shop domain.Shop) (ShopView
 			return ShopView{}, err
 		}
 	}
-	applyTrustScore(&shopView.TrustSummary, shopView.RatingSummary, pledges, reviews, checks, shop.CommentModeration, comments)
+	applyTrustScore(&shopView.TrustSummary, shopView.RatingSummary, allPledges, reviews, checks, shop.CommentModeration, comments)
 	return shopView, nil
 }
 
@@ -1195,16 +1273,29 @@ func (s *Service) buildShopView(ctx context.Context, shop domain.Shop) (ShopView
 const trustScoreFormulaVersion = "trust_score_v3"
 
 func applyTrustScore(summary *TrustSummary, rating RatingSummary, pledges []domain.Pledge, reviews []domain.ShopReview, checks []domain.BuyerCheck, moderationOn bool, comments []domain.ProductComment) {
-	// Dropped here rather than inside each component: a check nothing has
-	// scored yet has no verdict to weigh, no delta to compare and no
-	// confirmation to count, so every one of the five users of `checks` below
-	// would otherwise have to remember to skip it. A photo starts counting
-	// once the scorer has looked at it, not when the buyer uploads it.
+	// Exclude pledges that failed on-chain integrity verification or were revoked
+	// so tampered/revoked commitments cannot inflate a shop's trust score.
+	integrityIssues := 0
+	validPledges := make([]domain.Pledge, 0, len(pledges))
+	for _, pledge := range pledges {
+		if pledge.IntegrityStatus == "mismatch_detected" || pledge.IntegrityStatus == "revoked" {
+			integrityIssues++
+			continue
+		}
+		validPledges = append(validPledges, pledge)
+	}
+	pledges = validPledges
+
+	// Drop pending and admin-rejected checks upfront so rejected or unscored
+	// checks never inflate BuyerCheckCount, CoverageScore, or RecencyScore.
 	pendingChecks := 0
 	scoredChecks := make([]domain.BuyerCheck, 0, len(checks))
 	for _, check := range checks {
 		if check.Status == buyerCheckStatusPendingReview {
 			pendingChecks++
+			continue
+		}
+		if check.Status == "rejected" {
 			continue
 		}
 		scoredChecks = append(scoredChecks, check)
@@ -1219,6 +1310,7 @@ func applyTrustScore(summary *TrustSummary, rating RatingSummary, pledges []doma
 	coverageScore, coverageReasons := calculateCoverageScore(pledges, reviews, checks)
 	commentScore, commentCounts, commentReasons := calculateCommentTrustScore(moderationOn, comments)
 
+	hasSignals := len(pledges) > 0 || len(reviews) > 0 || len(checks) > 0 || commentCounts.total() > 0
 	weights := []weightedTrustComponent{
 		{score: pledgeScore, weight: 0.30, available: len(pledges) > 0},
 		{score: reviewScore, weight: 0.15, available: len(reviews) > 0},
@@ -1226,7 +1318,7 @@ func applyTrustScore(summary *TrustSummary, rating RatingSummary, pledges []doma
 		{score: commentScore, weight: 0.10, available: commentCounts.total() > 0},
 		{score: consistencyScore, weight: 0.15, available: len(pledges) > 0 || len(checks) > 0},
 		{score: recencyScore, weight: 0.10, available: len(pledges) > 0 || len(reviews) > 0 || len(checks) > 0},
-		{score: coverageScore, weight: 0.05, available: true},
+		{score: coverageScore, weight: 0.05, available: hasSignals},
 	}
 
 	score, reasons := weightedTrustScore(weights)
@@ -1239,7 +1331,12 @@ func applyTrustScore(summary *TrustSummary, rating RatingSummary, pledges []doma
 	reasons = append(reasons, commentReasons...)
 
 	summary.Score = round(score, 1)
-	summary.Grade = trustGrade(summary.Score)
+	if !hasSignals {
+		summary.Score = 0
+		summary.Grade = "new"
+	} else {
+		summary.Grade = trustGrade(summary.Score)
+	}
 	summary.FormulaVersion = trustScoreFormulaVersion
 	summary.PledgeScore = round(pledgeScore, 1)
 	summary.ReviewScore = round(reviewScore, 1)
@@ -1254,6 +1351,9 @@ func applyTrustScore(summary *TrustSummary, rating RatingSummary, pledges []doma
 	summary.CommentRejectedCount = commentCounts.rejected
 	if pendingChecks > 0 {
 		reasons = append(reasons, "buyer_checks_awaiting_ai_review")
+	}
+	if integrityIssues > 0 {
+		reasons = append(reasons, "pledge_integrity_issue")
 	}
 
 	summary.BuyerCheckCount = len(checks)
@@ -1300,7 +1400,7 @@ func calculatePledgeTrustScore(pledges []domain.Pledge) (float64, []string) {
 	for _, pledge := range pledges {
 		scoreComponent := clamp(pledge.Score*10, 0, 100)
 		confidenceComponent := clamp(pledge.Confidence*100, 0, 100)
-		weight := recencyWeight(pledge.UpdatedAt)
+		weight := recencyWeight(pledgeActivityTime(pledge))
 		total += (scoreComponent*0.7 + confidenceComponent*0.3) * weight
 		totalWeight += weight
 		if pledge.Confidence < 0.60 {
@@ -1497,11 +1597,22 @@ func calculateCoverageScore(pledges []domain.Pledge, reviews []domain.ShopReview
 	return coverage, reasons
 }
 
+func pledgeActivityTime(pledge domain.Pledge) time.Time {
+	if !pledge.CommittedAt.IsZero() {
+		return pledge.CommittedAt
+	}
+	if !pledge.CreatedAt.IsZero() {
+		return pledge.CreatedAt
+	}
+	return pledge.UpdatedAt
+}
+
 func latestActivityTime(pledges []domain.Pledge, reviews []domain.ShopReview, checks []domain.BuyerCheck) time.Time {
 	var latest time.Time
 	for _, pledge := range pledges {
-		if pledge.UpdatedAt.After(latest) {
-			latest = pledge.UpdatedAt
+		ts := pledgeActivityTime(pledge)
+		if ts.After(latest) {
+			latest = ts
 		}
 	}
 	for _, review := range reviews {
@@ -1680,6 +1791,23 @@ func isAllowedModerationStatus(status string) bool {
 		return true
 	default:
 		return false
+	}
+}
+
+func vietnameseShopStatus(status string) string {
+	switch strings.TrimSpace(status) {
+	case ShopStatusActive:
+		return "đã được kích hoạt hoạt động"
+	case ShopStatusPendingReview:
+		return "đang chờ duyệt lại"
+	case ShopStatusSuspended:
+		return "đã bị tạm ngưng"
+	case ShopStatusRejected:
+		return "không được duyệt"
+	case ShopStatusDeleted:
+		return "đã đóng cửa"
+	default:
+		return "đã được cập nhật trạng thái"
 	}
 }
 

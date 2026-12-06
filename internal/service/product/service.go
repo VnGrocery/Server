@@ -59,6 +59,7 @@ type CreateInput struct {
 	FreshnessNote  string
 	FreshnessScore float64
 	Price          float64
+	Unit           string
 	Currency       string
 	Status         string
 }
@@ -86,6 +87,7 @@ type UpdateInput struct {
 	FreshnessNote   string
 	FreshnessScore  float64
 	Price           float64
+	Unit            string
 	Currency        string
 	Status          string
 }
@@ -114,6 +116,7 @@ type BulkUpsertInput struct {
 }
 
 type BulkUpsertItemInput struct {
+	ChangeReason    string
 	ProductID       string
 	ExpectedVersion int
 	Name            string
@@ -121,9 +124,15 @@ type BulkUpsertItemInput struct {
 	Category        string
 	Tags            []string
 	ImageURLs       []string
+	Specs           []domain.SpecItem
+	DescBlocks      []domain.DescBlock
+	Certifications  []CertificationInput
+	Videos          []MediaInput
+	Audios          []MediaInput
 	FreshnessNote   string
 	FreshnessScore  float64
 	Price           float64
+	Unit            string
 	Currency        string
 	Status          string
 }
@@ -240,7 +249,7 @@ func (s *Service) WithEventLog(events repository.EventLogRepository, verifier Ch
 }
 
 func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Product, error) {
-	if err := validate(input.ShopID, input.OwnerUserID, input.Name, input.Price, input.Currency); err != nil {
+	if err := validate(input.ShopID, input.OwnerUserID, input.Name, input.Price, input.Currency, input.FreshnessScore); err != nil {
 		return domain.Product{}, err
 	}
 	status, err := validateProductStatus(input.Status)
@@ -250,12 +259,9 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Product
 	if s.products == nil || s.shops == nil {
 		return domain.Product{}, fmt.Errorf("product dependencies are not configured")
 	}
-	shop, err := s.shops.GetByID(ctx, strings.TrimSpace(input.ShopID))
-	if err != nil || shop.ShopID == "" || shop.Status == shopsvc.ShopStatusDeleted {
-		return domain.Product{}, ErrNotFound
-	}
-	if shop.OwnerUserID != strings.TrimSpace(input.OwnerUserID) {
-		return domain.Product{}, ErrForbidden
+	shop, err := s.requireOwnedShop(ctx, input.ShopID, input.OwnerUserID)
+	if err != nil {
+		return domain.Product{}, err
 	}
 
 	now := s.now().UTC()
@@ -280,6 +286,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Product
 		FreshnessNote:  strings.TrimSpace(input.FreshnessNote),
 		FreshnessScore: input.FreshnessScore,
 		Price:          input.Price,
+		Unit:           strings.TrimSpace(input.Unit),
 		Currency:       defaultCurrency(input.Currency),
 		Status:         status,
 		Version:        1,
@@ -303,7 +310,7 @@ func (s *Service) Update(ctx context.Context, input UpdateInput) (domain.Product
 	if strings.TrimSpace(input.ProductID) == "" {
 		return domain.Product{}, fmt.Errorf("%w: productId is required", ErrInvalidProduct)
 	}
-	if err := validate(input.ShopID, input.OwnerUserID, input.Name, input.Price, input.Currency); err != nil {
+	if err := validate(input.ShopID, input.OwnerUserID, input.Name, input.Price, input.Currency, input.FreshnessScore); err != nil {
 		return domain.Product{}, err
 	}
 	if input.ExpectedVersion <= 0 {
@@ -344,6 +351,9 @@ func (s *Service) Update(ctx context.Context, input UpdateInput) (domain.Product
 	existing.FreshnessNote = strings.TrimSpace(input.FreshnessNote)
 	existing.FreshnessScore = input.FreshnessScore
 	existing.Price = input.Price
+	if strings.TrimSpace(input.Unit) != "" || before.Unit == "" {
+		existing.Unit = strings.TrimSpace(input.Unit)
+	}
 	existing.Currency = defaultCurrency(input.Currency)
 	if strings.TrimSpace(input.Status) != "" {
 		status, err := validateProductStatus(input.Status)
@@ -458,7 +468,7 @@ func (s *Service) Moderate(ctx context.Context, input ModerateInput) (domain.Pro
 	notificationsvc.Notify(ctx, s.notifier, notificationsvc.CreateInput{
 		UserID:       existing.OwnerUserID,
 		Kind:         domain.NotificationProductModerated,
-		Title:        fmt.Sprintf("Sản phẩm %q đã được duyệt: %s", existing.Name, existing.Status),
+		Title:        fmt.Sprintf("Sản phẩm %q: %s", existing.Name, vietnameseProductStatus(existing.Status)),
 		Body:         existing.ModerationNote,
 		ResourceType: "product",
 		ResourceID:   existing.ProductID,
@@ -484,9 +494,15 @@ func (s *Service) BulkUpsert(ctx context.Context, input BulkUpsertInput) ([]doma
 				Category:       item.Category,
 				Tags:           item.Tags,
 				ImageURLs:      item.ImageURLs,
+				Specs:          item.Specs,
+				DescBlocks:     item.DescBlocks,
+				Certifications: item.Certifications,
+				Videos:         item.Videos,
+				Audios:         item.Audios,
 				FreshnessNote:  item.FreshnessNote,
 				FreshnessScore: item.FreshnessScore,
 				Price:          item.Price,
+				Unit:           item.Unit,
 				Currency:       item.Currency,
 				Status:         item.Status,
 			})
@@ -496,7 +512,12 @@ func (s *Service) BulkUpsert(ctx context.Context, input BulkUpsertInput) ([]doma
 			results = append(results, product)
 			continue
 		}
+		reason := strings.TrimSpace(item.ChangeReason)
+		if reason == "" {
+			reason = "Cập nhật hàng loạt"
+		}
 		product, err := s.Update(ctx, UpdateInput{
+			ChangeReason:    reason,
 			ProductID:       item.ProductID,
 			ShopID:          input.ShopID,
 			OwnerUserID:     input.OwnerUserID,
@@ -506,9 +527,15 @@ func (s *Service) BulkUpsert(ctx context.Context, input BulkUpsertInput) ([]doma
 			Category:        item.Category,
 			Tags:            item.Tags,
 			ImageURLs:       item.ImageURLs,
+			Specs:           item.Specs,
+			DescBlocks:      item.DescBlocks,
+			Certifications:  item.Certifications,
+			Videos:          item.Videos,
+			Audios:          item.Audios,
 			FreshnessNote:   item.FreshnessNote,
 			FreshnessScore:  item.FreshnessScore,
 			Price:           item.Price,
+			Unit:            item.Unit,
 			Currency:        item.Currency,
 			Status:          item.Status,
 		})
@@ -601,6 +628,7 @@ func (s *Service) CreateFreshnessReport(ctx context.Context, input FreshnessRepo
 	}
 
 	now := s.now().UTC()
+	scoreSource := normalizeScoreSource(input.ScoreSource)
 	report := domain.ProductFreshnessReport{
 		ReportID:       uuid.NewString(),
 		ProductID:      product.ProductID,
@@ -608,7 +636,7 @@ func (s *Service) CreateFreshnessReport(ctx context.Context, input FreshnessRepo
 		ReporterUserID: strings.TrimSpace(input.ReporterUserID),
 		Status:         FreshnessReportStatusActive,
 		ReviewStatus:   domain.FreshnessReviewPending,
-		ScoreSource:    normalizeScoreSource(input.ScoreSource),
+		ScoreSource:    scoreSource,
 		Version:        1,
 		Score:          input.Score,
 		Category:       strings.TrimSpace(input.Category),
@@ -619,8 +647,32 @@ func (s *Service) CreateFreshnessReport(ctx context.Context, input FreshnessRepo
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}
+	// When no server-side AI scorer is configured, freshness AI runs on the
+	// mobile device (ONNX). Device-scored reports with confidence > 0 are
+	// accepted as verified immediately and queued for Besu anchoring; manual
+	// slider reports stay pending for admin moderation.
+	if s.scorer == nil && scoreSource == domain.FreshnessScoreSourceDevice && input.Confidence > 0 {
+		report.ReviewStatus = domain.FreshnessReviewVerified
+		report.AIScore = input.Score
+		report.AICategory = strings.TrimSpace(input.Category)
+		report.AIConfidence = input.Confidence
+		report.ReviewedAt = &now
+		report.ReviewNote = "Đã chấm độ tươi bằng ONNX trên thiết bị."
+		if s.anchorer != nil {
+			prepared, err := s.anchorer.PrepareFreshnessReport(report)
+			if err != nil {
+				return domain.ProductFreshnessReport{}, err
+			}
+			report = prepared
+		}
+	}
 	if err := s.reports.Save(ctx, report); err != nil {
 		return domain.ProductFreshnessReport{}, err
+	}
+	if report.ReviewStatus == domain.FreshnessReviewVerified && s.products != nil {
+		product.FreshnessScore = report.Score
+		product.UpdatedAt = now
+		_ = s.products.Save(ctx, product)
 	}
 	if err := s.logReportMutation(ctx, report.ReporterUserID, report.ReportID, report.Version, "product_freshness_report.created", audit.MutationPayload{After: report}, "created"); err != nil {
 		return domain.ProductFreshnessReport{}, err
@@ -665,8 +717,29 @@ func (s *Service) ModerateFreshnessReport(ctx context.Context, input ModerateFre
 	now := s.now().UTC()
 	report.ModeratedAt = &now
 	report.UpdatedAt = now
+	if status == FreshnessReportStatusActive && report.ReviewStatus != domain.FreshnessReviewVerified {
+		report.ReviewStatus = domain.FreshnessReviewVerified
+		report.ReviewedAt = &now
+		if strings.TrimSpace(report.ReviewNote) == "" {
+			report.ReviewNote = "Đã được quản trị viên duyệt hợp lệ."
+		}
+		if s.anchorer != nil && strings.TrimSpace(report.ChainAnchorStatus) == "" {
+			prepared, err := s.anchorer.PrepareFreshnessReport(report)
+			if err != nil {
+				return domain.ProductFreshnessReport{}, err
+			}
+			report = prepared
+		}
+	}
 	if err := s.reports.Save(ctx, report); err != nil {
 		return domain.ProductFreshnessReport{}, err
+	}
+	if status == FreshnessReportStatusActive && s.products != nil && strings.TrimSpace(report.ProductID) != "" {
+		if prod, err := s.products.GetByID(ctx, report.ProductID); err == nil && prod.ProductID != "" && prod.Status != ProductStatusDeleted {
+			prod.FreshnessScore = report.Score
+			prod.UpdatedAt = now
+			_ = s.products.Save(ctx, prod)
+		}
 	}
 	if err := s.logReportMutation(ctx, input.ModeratorUserID, report.ReportID, report.Version, "product_freshness_report.moderated", audit.MutationPayload{
 		Before: before,
@@ -677,7 +750,7 @@ func (s *Service) ModerateFreshnessReport(ctx context.Context, input ModerateFre
 	notificationsvc.Notify(ctx, s.notifier, notificationsvc.CreateInput{
 		UserID:       report.ReporterUserID,
 		Kind:         domain.NotificationFreshnessReviewed,
-		Title:        fmt.Sprintf("Đánh giá độ tươi của bạn: %s", report.Status),
+		Title:        fmt.Sprintf("Đánh giá độ tươi của bạn: %s", vietnameseFreshnessStatus(report.Status)),
 		Body:         report.ModerationNote,
 		ResourceType: "product_freshness_report",
 		ResourceID:   report.ReportID,
@@ -701,9 +774,15 @@ func (s *Service) ListFreshnessReports(ctx context.Context, shopID, productID st
 	}
 	active := make([]domain.ProductFreshnessReport, 0, len(reports))
 	for _, report := range reports {
-		if report.ShopID == strings.TrimSpace(shopID) && report.Status == FreshnessReportStatusActive {
-			active = append(active, report)
+		if report.ShopID != strings.TrimSpace(shopID) || report.Status != FreshnessReportStatusActive {
+			continue
 		}
+		// Only surface reports confirmed by review (or legacy rows without a reviewStatus);
+		// pending, disputed, and failed rows belong in the admin queue only.
+		if report.ReviewStatus != "" && report.ReviewStatus != domain.FreshnessReviewVerified {
+			continue
+		}
+		active = append(active, report)
 	}
 	return active, nil
 }
@@ -767,6 +846,9 @@ func (s *Service) requireOwnedShop(ctx context.Context, shopID, ownerUserID stri
 	if shop.OwnerUserID != strings.TrimSpace(ownerUserID) {
 		return domain.Shop{}, ErrForbidden
 	}
+	if strings.TrimSpace(shop.Status) != "" && !strings.EqualFold(strings.TrimSpace(shop.Status), shopsvc.ShopStatusActive) {
+		return domain.Shop{}, ErrForbidden
+	}
 	return shop, nil
 }
 
@@ -801,7 +883,7 @@ func (s *Service) logReportMutation(ctx context.Context, actorUserID, reportID s
 	})
 }
 
-func validate(shopID, ownerUserID, name string, price float64, currency string) error {
+func validate(shopID, ownerUserID, name string, price float64, currency string, freshnessScore float64) error {
 	if strings.TrimSpace(shopID) == "" {
 		return fmt.Errorf("%w: shopId is required", ErrInvalidProduct)
 	}
@@ -816,6 +898,9 @@ func validate(shopID, ownerUserID, name string, price float64, currency string) 
 	}
 	if price > 0 && normalizeCurrency(currency) == "" {
 		return fmt.Errorf("%w: currency is required when price is set", ErrInvalidProduct)
+	}
+	if freshnessScore < 0 || freshnessScore > 10 {
+		return fmt.Errorf("%w: freshnessScore must be between 0 and 10", ErrInvalidProduct)
 	}
 	return nil
 }
@@ -1111,4 +1196,32 @@ func validateChangeReason(reason string) (string, error) {
 		return "", fmt.Errorf("%w: changeReason is too long", ErrInvalidProduct)
 	}
 	return trimmed, nil
+}
+
+func vietnameseProductStatus(status string) string {
+	switch strings.TrimSpace(status) {
+	case ProductStatusPublished, ProductStatusActive:
+		return "đã được duyệt hiển thị"
+	case ProductStatusDraft:
+		return "đã chuyển về bản nháp"
+	case ProductStatusArchived:
+		return "đã bị tạm ẩn"
+	case ProductStatusDeleted:
+		return "đã bị gỡ bỏ"
+	default:
+		return "đã được cập nhật trạng thái"
+	}
+}
+
+func vietnameseFreshnessStatus(status string) string {
+	switch strings.TrimSpace(status) {
+	case FreshnessReportStatusActive:
+		return "đã được xác nhận hợp lệ"
+	case FreshnessReportStatusFlagged:
+		return "đã bị đánh dấu cần xem lại"
+	case FreshnessReportStatusRejected:
+		return "không được chấp thuận"
+	default:
+		return "đã được xem xét"
+	}
 }

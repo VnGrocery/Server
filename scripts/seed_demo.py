@@ -2,14 +2,14 @@
 """Fill a running server with believable demo data.
 
 Creates sellers with shops, products, freshness pledges (which the worker then
-anchors on chain), buyer reviews and vouchers, so the app has something real to
-show instead of one product called "E2E Fresh Produce".
+anchors on chain), ONNX device freshness reports, buyer reviews and vouchers,
+so the app has real market-assistant data to show.
 
 Usage:
     python3 scripts/seed_demo.py [--base-url http://localhost:5050]
 
-Buyer checks are deliberately not seeded: they need the vision provider, and
-without OPENAI_API_KEY the endpoint returns "provider unavailable".
+Freshness AI runs strictly via ONNX on mobile; no server AI or OpenAI key is
+used.
 """
 
 import argparse
@@ -103,77 +103,93 @@ class Api:
         )
         return auth["accessToken"]
 
+    def become_seller(self, token):
+        auth = self.post("/v1/me/become-seller", {}, token=token)
+        return auth.get("accessToken") or token
+
 
 # Real districts of Ho Chi Minh City so the map has something sensible to show.
 SHOPS = [
     {
         "name": "Rau Sạch Cô Ba",
-        "description": "Rau củ Đà Lạt giao trong ngày, có ghi nhận độ tươi từng lô.",
+        "description": "Rau củ Đà Lạt nhập mới mỗi sáng, có ghi nhận độ tươi từng lô tại sạp.",
         "address": "Chợ Bến Thành, Quận 1, TP.HCM",
+        "phone": "0901234001",
+        "zalo": "0901234001",
+        "openHours": "05:30 - 18:30",
         "latitude": 10.7721,
         "longitude": 106.6980,
         "category": "vegetables",
-        "tags": ["Đà Lạt", "giao trong ngày"],
+        "tags": ["Đà Lạt", "nhập mới sáng nay"],
         "products": [
-            ("Cải ngọt Đà Lạt", 18000, 9.1, "Thu hoạch sáng nay, lá còn phấn."),
-            ("Xà lách Romaine", 32000, 8.7, "Bảo quản lạnh 4°C từ vườn."),
-            ("Cà chua bi hữu cơ", 45000, 8.9, "Giống cherry, độ ngọt cao."),
-            ("Dưa leo baby", 25000, 8.4, "Vỏ mỏng, không hạt."),
+            ("Cải ngọt Đà Lạt", 18000, 9.1, "Thu hoạch sáng nay, lá còn phấn.", "bó"),
+            ("Xà lách Romaine", 32000, 8.7, "Bảo quản mát 4°C từ vườn.", "kg"),
+            ("Cà chua bi hữu cơ", 45000, 8.9, "Giống cherry, độ ngọt cao.", "hộp 500g"),
+            ("Dưa leo baby", 25000, 8.4, "Vỏ mỏng, không hạt.", "kg"),
         ],
         "pledges": 4,
         "reviews": [(5, "Rau tươi, quét mã ra đúng lô luôn."),
-                    (5, "Mua 3 lần đều ổn định, giao nhanh."),
-                    (4, "Chất lượng tốt, giá hơi cao một chút.")],
-        "voucher": ("RAUSACH10", "Giảm 10% đơn rau củ", 10, True, 100000),
+                    (5, "Mua 3 lần tại sạp đều tươi và cân đủ."),
+                    (4, "Chất lượng tốt, giá nhỉnh hơn mặt bằng một chút.")],
+        "voucher": ("RAUSACH10", "Giảm 10% khi mua rau củ tại sạp", 10, True, 100000),
     },
     {
         "name": "Thịt Sạch Minh Anh",
-        "description": "Thịt heo, bò nhập từ trang trại đạt chuẩn VietGAP.",
+        "description": "Thịt heo, bò nhập từ trang trại đạt chuẩn VietGAP, cắt tại quầy.",
         "address": "234 Nguyễn Trãi, Quận 5, TP.HCM",
+        "phone": "0901234002",
+        "zalo": "0901234002",
+        "openHours": "06:00 - 19:00",
         "latitude": 10.7546,
         "longitude": 106.6634,
         "category": "meat",
         "tags": ["VietGAP", "mổ trong ngày"],
         "products": [
-            ("Ba rọi heo rút sườn", 165000, 8.8, "Heo mổ trong ngày, cấp đông nhanh."),
-            ("Thăn bò Úc nhập khẩu", 420000, 9.0, "Nhập nguyên khối, cắt theo yêu cầu."),
-            ("Sườn non heo", 189000, 8.5, "Sườn mềm, tỉ lệ nạc mỡ cân đối."),
+            ("Ba rọi heo rút sườn", 165000, 8.8, "Heo mổ trong ngày, thịt dẻo hồng.", "kg"),
+            ("Thăn bò Úc nhập khẩu", 420000, 9.0, "Nhập nguyên khối, cắt theo yêu cầu tại quầy.", "kg"),
+            ("Sườn non heo", 189000, 8.5, "Sườn mềm, tỉ lệ nạc mỡ cân đối.", "kg"),
         ],
         "pledges": 3,
         "reviews": [(5, "Thịt tươi, có mã truy xuất rõ ràng."),
-                    (4, "Đóng gói kỹ, sẽ quay lại.")],
-        "voucher": ("THIT50K", "Giảm 50.000đ cho đơn từ 300k", 50000, False, 300000),
+                    (4, "Cắt sạch sẽ, cân đủ, sẽ quay lại.")],
+        "voucher": ("THIT50K", "Giảm 50.000đ khi mua từ 300k", 50000, False, 300000),
     },
     {
         "name": "Hải Sản Cần Giờ",
-        "description": "Hải sản đánh bắt tại Cần Giờ, về chợ mỗi sáng.",
+        "description": "Hải sản đánh bắt tại Cần Giờ, về sạp mỗi sáng.",
         "address": "12 Duyên Hải, Huyện Cần Giờ, TP.HCM",
+        "phone": "0901234003",
+        "zalo": "0901234003",
+        "openHours": "05:00 - 17:30",
         "latitude": 10.4114,
         "longitude": 106.9548,
         "category": "seafood",
         "tags": ["Cần Giờ", "đánh bắt tự nhiên"],
         "products": [
-            ("Tôm sú tươi size 20", 380000, 8.6, "Tôm còn nhảy, bảo quản đá vảy."),
-            ("Mực lá Cần Giờ", 295000, 8.2, "Mực dày mình, đánh bắt đêm qua."),
-            ("Cá chẽm nguyên con", 178000, 8.0, "Cá 1.2-1.5kg, làm sạch tại chỗ."),
+            ("Tôm sú tươi size 20", 380000, 8.6, "Tôm còn nhảy, bảo quản đá vảy.", "kg"),
+            ("Mực lá Cần Giờ", 295000, 8.2, "Mực dày mình, đánh bắt đêm qua.", "kg"),
+            ("Cá chẽm nguyên con", 178000, 8.0, "Cá 1.2-1.5kg, làm sạch tại chỗ.", "kg"),
         ],
         "pledges": 2,
-        "reviews": [(4, "Tôm chắc thịt, giao còn lạnh."),
+        "reviews": [(4, "Tôm chắc thịt, ướp đá tươi tại quầy."),
                     (3, "Mực hơi nhỏ so với hình.")],
         "voucher": None,
     },
     {
         "name": "Trái Cây Nhà Vườn Cái Mơn",
-        "description": "Trái cây miền Tây, hái tại vườn và chuyển thẳng lên TP.",
+        "description": "Trái cây miền Tây, hái tại vườn và về sạp mỗi sáng.",
         "address": "56 Lê Văn Việt, TP. Thủ Đức, TP.HCM",
+        "phone": "0901234004",
+        "zalo": "0901234004",
+        "openHours": "07:00 - 20:30",
         "latitude": 10.8462,
         "longitude": 106.7803,
         "category": "fruit",
         "tags": ["miền Tây", "chín cây"],
         "products": [
-            ("Sầu riêng Ri6", 145000, 9.2, "Cơm vàng hạt lép, chín cây."),
-            ("Xoài cát Hòa Lộc", 89000, 8.8, "Trái 400-500g, ngọt đậm."),
-            ("Chôm chôm nhãn", 62000, 8.3, "Hái sáng, cuống còn xanh."),
+            ("Sầu riêng Ri6", 145000, 9.2, "Cơm vàng hạt lép, chín cây.", "kg"),
+            ("Xoài cát Hòa Lộc", 89000, 8.8, "Trái 400-500g, ngọt đậm.", "kg"),
+            ("Chôm chôm nhãn", 62000, 8.3, "Hái sáng, cuống còn xanh.", "kg"),
         ],
         "pledges": 3,
         "reviews": [(5, "Sầu riêng ngon đúng chuẩn Ri6.")],
@@ -183,13 +199,16 @@ SHOPS = [
         "name": "Nông Sản Hữu Cơ An Nhiên",
         "description": "Cửa hàng mới mở, đang xây dựng dữ liệu truy xuất.",
         "address": "88 Phan Xích Long, Quận Phú Nhuận, TP.HCM",
+        "phone": "0901234005",
+        "zalo": "0901234005",
+        "openHours": "07:00 - 20:00",
         "latitude": 10.7995,
         "longitude": 106.6822,
         "category": "fresh_produce",
         "tags": ["hữu cơ"],
         "products": [
-            ("Gạo ST25 túi 5kg", 185000, 8.0, "Gạo vụ mới, đóng túi hút chân không."),
-            ("Trứng gà thả vườn", 42000, 8.1, "Hộp 10 quả, gà nuôi thả."),
+            ("Gạo ST25 túi 5kg", 185000, 8.0, "Gạo vụ mới, đóng túi hút chân không.", "túi 5kg"),
+            ("Trứng gà thả vườn", 42000, 8.1, "Hộp 10 quả, gà nuôi thả.", "hộp 10 quả"),
         ],
         # Deliberately none: gives the app a shop with no trust data, which is a
         # different state from a shop that scored badly.
@@ -204,33 +223,39 @@ SHOPS = [
         "name": "Rau Củ Sạch Bình Thạnh",
         "description": "Rau củ theo mùa, nhập từ hợp tác xã Củ Chi mỗi sáng.",
         "address": "215 Điện Biên Phủ, Quận Bình Thạnh, TP.HCM",
+        "phone": "0901234006",
+        "zalo": "0901234006",
+        "openHours": "05:30 - 18:00",
         "latitude": 10.8010,
         "longitude": 106.7110,
         "category": "vegetables",
         "tags": ["Củ Chi", "theo mùa"],
         "products": [
-            ("Rau muống nước", 12000, 8.6, "Cọng nhỏ, hái sáng cùng ngày."),
-            ("Bí đao xanh", 21000, 8.4, "Trái non, vỏ còn phấn."),
-            ("Mồng tơi", 11000, 8.5, "Lá dày, không dập."),
-            ("Khổ qua rừng", 38000, 8.2, "Trái nhỏ, vị đắng thanh."),
+            ("Rau muống nước", 12000, 8.6, "Cọng nhỏ, hái sáng cùng ngày.", "bó"),
+            ("Bí đao xanh", 21000, 8.4, "Trái non, vỏ còn phấn.", "kg"),
+            ("Mồng tơi", 11000, 8.5, "Lá dày, không dập.", "bó"),
+            ("Khổ qua rừng", 38000, 8.2, "Trái nhỏ, vị đắng thanh.", "kg"),
         ],
         "pledges": 3,
         "reviews": [(5, "Rau tươi, giá mềm hơn siêu thị."),
-                    (4, "Giao đúng giờ, đóng gói gọn.")],
-        "voucher": ("RAUBT12", "Giảm 12% đơn rau củ", 12, True, 80000),
+                    (4, "Sạp gọn gàng, giá niêm yết rõ ràng.")],
+        "voucher": ("RAUBT12", "Giảm 12% khi mua rau củ", 12, True, 80000),
     },
     {
         "name": "Thủy Hải Sản Tân Bình",
-        "description": "Hải sản đông lạnh và tươi sống, có tem truy xuất từng lô.",
+        "description": "Hải sản tươi sống và cấp đông nhanh, có tem truy xuất từng lô.",
         "address": "42 Cộng Hòa, Quận Tân Bình, TP.HCM",
+        "phone": "0901234007",
+        "zalo": "0901234007",
+        "openHours": "06:00 - 19:30",
         "latitude": 10.8015,
         "longitude": 106.6520,
         "category": "seafood",
         "tags": ["cấp đông nhanh", "có tem lô"],
         "products": [
-            ("Cá hồi Na Uy phi lê", 520000, 8.9, "Nhập nguyên con, cắt theo yêu cầu."),
-            ("Bạch tuộc baby", 245000, 8.3, "Làm sạch, cấp đông -40°C."),
-            ("Nghêu Bến Tre", 48000, 8.1, "Ngâm nhả cát 6 tiếng."),
+            ("Cá hồi Na Uy phi lê", 520000, 8.9, "Nhập nguyên con, cắt theo yêu cầu.", "kg"),
+            ("Bạch tuộc baby", 245000, 8.3, "Làm sạch, cấp đông -40°C.", "kg"),
+            ("Nghêu Bến Tre", 48000, 8.1, "Ngâm nhả cát 6 tiếng.", "kg"),
         ],
         "pledges": 2,
         "reviews": [(5, "Cá hồi tươi, quét mã ra đúng ngày nhập."),
@@ -241,34 +266,40 @@ SHOPS = [
         "name": "Trái Cây Nhập Khẩu Quận 7",
         "description": "Trái cây nhập khẩu, bảo quản lạnh từ kho tới quầy.",
         "address": "1058 Nguyễn Văn Linh, Quận 7, TP.HCM",
+        "phone": "0901234008",
+        "zalo": "0901234008",
+        "openHours": "07:30 - 21:00",
         "latitude": 10.7290,
         "longitude": 106.7180,
         "category": "fruit",
         "tags": ["nhập khẩu", "bảo quản lạnh"],
         "products": [
-            ("Táo Envy New Zealand", 165000, 9.0, "Size 70-80, giòn ngọt."),
-            ("Nho mẫu đơn Hàn Quốc", 480000, 8.8, "Hộp 1kg, còn nguyên phấn."),
-            ("Kiwi vàng Zespri", 128000, 8.5, "Chín tới, ăn được ngay."),
-            ("Cam vàng Úc", 89000, 8.4, "Nhiều nước, ít hạt."),
+            ("Táo Envy New Zealand", 165000, 9.0, "Size 70-80, giòn ngọt.", "kg"),
+            ("Nho mẫu đơn Hàn Quốc", 480000, 8.8, "Hộp 1kg, còn nguyên phấn.", "hộp 1kg"),
+            ("Kiwi vàng Zespri", 128000, 8.5, "Chín tới, ăn được ngay.", "hộp 500g"),
+            ("Cam vàng Úc", 89000, 8.4, "Nhiều nước, ít hạt.", "kg"),
         ],
         "pledges": 3,
         "reviews": [(5, "Nho ngon, đóng hộp cẩn thận."),
                     (5, "Táo giòn đúng như mô tả."),
                     (4, "Giá cao nhưng chất lượng ổn định.")],
-        "voucher": ("NHAPKHAU20", "Giảm 20.000đ đơn từ 200k", 20000, False, 200000),
+        "voucher": ("NHAPKHAU20", "Giảm 20.000đ khi mua từ 200k", 20000, False, 200000),
     },
     {
         "name": "Thịt Tươi Gò Vấp",
         "description": "Thịt heo và gà ta, giết mổ tập trung có kiểm dịch.",
         "address": "88 Quang Trung, Quận Gò Vấp, TP.HCM",
+        "phone": "0901234009",
+        "zalo": "0901234009",
+        "openHours": "05:30 - 18:30",
         "latitude": 10.8380,
         "longitude": 106.6650,
         "category": "meat",
         "tags": ["có kiểm dịch", "mổ trong ngày"],
         "products": [
-            ("Gà ta nguyên con", 145000, 8.7, "Gà thả vườn, 1.5-1.8kg."),
-            ("Nạc dăm heo", 138000, 8.5, "Thớ mềm, ít mỡ."),
-            ("Xương ống heo", 62000, 8.0, "Ninh nước dùng ngọt."),
+            ("Gà ta nguyên con", 145000, 8.7, "Gà thả vườn, 1.5-1.8kg.", "kg"),
+            ("Nạc dăm heo", 138000, 8.5, "Thớ mềm, ít mỡ.", "kg"),
+            ("Xương ống heo", 62000, 8.0, "Ninh nước dùng ngọt.", "kg"),
         ],
         "pledges": 2,
         "reviews": [(4, "Gà chắc thịt, luộc lên thơm.")],
@@ -278,15 +309,18 @@ SHOPS = [
         "name": "Nông Sản Thủ Đức",
         "description": "Nông sản Lâm Đồng về thẳng kho Thủ Đức mỗi đêm.",
         "address": "12 Võ Văn Ngân, TP. Thủ Đức, TP.HCM",
+        "phone": "0901234010",
+        "zalo": "0901234010",
+        "openHours": "05:30 - 19:00",
         "latitude": 10.8500,
         "longitude": 106.7570,
         "category": "fresh_produce",
         "tags": ["Lâm Đồng", "về đêm"],
         "products": [
-            ("Khoai tây Đà Lạt", 32000, 8.6, "Củ đều, vỏ mỏng."),
-            ("Cà rốt Đà Lạt", 28000, 8.5, "Ngọt, không xơ."),
-            ("Hành tây tím", 35000, 8.3, "Vỏ khô, không mọc mầm."),
-            ("Súp lơ xanh", 45000, 8.7, "Bông chặt, cuống non."),
+            ("Khoai tây Đà Lạt", 32000, 8.6, "Củ đều, vỏ mỏng.", "kg"),
+            ("Cà rốt Đà Lạt", 28000, 8.5, "Ngọt, không xơ.", "kg"),
+            ("Hành tây tím", 35000, 8.3, "Vỏ khô, không mọc mầm.", "kg"),
+            ("Súp lơ xanh", 45000, 8.7, "Bông chặt, cuống non.", "kg"),
         ],
         "pledges": 4,
         "reviews": [(5, "Khoai tây bở, nấu canh ngon."),
@@ -297,14 +331,17 @@ SHOPS = [
         "name": "Chợ Quê Quận 10",
         "description": "Đặc sản vùng miền: gạo, trứng, đồ khô có nguồn gốc rõ.",
         "address": "301 Sư Vạn Hạnh, Quận 10, TP.HCM",
+        "phone": "0901234011",
+        "zalo": "0901234011",
+        "openHours": "06:30 - 19:30",
         "latitude": 10.7720,
         "longitude": 106.6680,
         "category": "fresh_produce",
         "tags": ["đặc sản vùng miền"],
         "products": [
-            ("Gạo tám Điện Biên", 210000, 8.4, "Túi 5kg, vụ mới."),
-            ("Trứng vịt Đồng Tháp", 48000, 8.2, "Hộp 10 quả, vịt chạy đồng."),
-            ("Nấm hương khô Sa Pa", 155000, 8.6, "Cánh dày, thơm đậm."),
+            ("Gạo tám Điện Biên", 210000, 8.4, "Túi 5kg, vụ mới.", "túi 5kg"),
+            ("Trứng vịt Đồng Tháp", 48000, 8.2, "Hộp 10 quả, vịt chạy đồng.", "hộp 10 quả"),
+            ("Nấm hương khô Sa Pa", 155000, 8.6, "Cánh dày, thơm đậm.", "gói 200g"),
         ],
         "pledges": 2,
         "reviews": [(4, "Gạo dẻo, nấu lên thơm."),
@@ -315,14 +352,17 @@ SHOPS = [
         "name": "Rau Hữu Cơ Quận 3",
         "description": "Rau hữu cơ trồng nhà kính, có chứng nhận từng luống.",
         "address": "175 Võ Văn Tần, Quận 3, TP.HCM",
+        "phone": "0901234012",
+        "zalo": "0901234012",
+        "openHours": "06:30 - 19:30",
         "latitude": 10.7780,
         "longitude": 106.6870,
         "category": "vegetables",
         "tags": ["hữu cơ", "nhà kính"],
         "products": [
-            ("Cải kale xoăn", 68000, 9.0, "Lá non, trồng nhà kính."),
-            ("Rau chân vịt", 55000, 8.8, "Cắt gốc, rửa sẵn."),
-            ("Cà chua beef", 72000, 8.7, "Trái to, thịt dày."),
+            ("Cải kale xoăn", 68000, 9.0, "Lá non, trồng nhà kính.", "gói 300g"),
+            ("Rau chân vịt", 55000, 8.8, "Cắt gốc, rửa sẵn.", "gói 300g"),
+            ("Cà chua beef", 72000, 8.7, "Trái to, thịt dày.", "kg"),
         ],
         "pledges": 3,
         "reviews": [(5, "Rau sạch thật, ăn sống được."),
@@ -377,10 +417,10 @@ PRICE_MOVES = [
 # compare. The name is identical on purpose -- that is what makes two rows the
 # same product -- while the price differs, which is the whole point.
 SHARED_PRODUCTS = [
-    ("Cà chua bi hữu cơ", "vegetables", 45000, "Trái nhỏ, vị ngọt."),
-    ("Trứng gà thả vườn", "fresh_produce", 42000, "Hộp 10 quả."),
-    ("Rau muống nước", "vegetables", 12000, "Cọng nhỏ, hái trong ngày."),
-    ("Chuối già hương", "fruit", 28000, "Nải 1.2-1.5kg."),
+    ("Cà chua bi hữu cơ", "vegetables", 45000, "Trái nhỏ, vị ngọt.", "hộp 500g"),
+    ("Trứng gà thả vườn", "fresh_produce", 42000, "Hộp 10 quả.", "hộp 10 quả"),
+    ("Rau muống nước", "vegetables", 12000, "Cọng nhỏ, hái trong ngày.", "bó"),
+    ("Chuối già hương", "fruit", 28000, "Nải 1.2-1.5kg.", "nải"),
 ]
 
 
@@ -402,7 +442,7 @@ def seed_shared_products(api, per_product):
         return 0
 
     added = 0
-    for name, category, base, note in SHARED_PRODUCTS:
+    for name, category, base, note, unit in SHARED_PRODUCTS:
         chosen = usable[: max(2, min(per_product, len(usable)))]
         for index, (shop, token) in enumerate(chosen):
             existing = api.get(f"/v1/shops/{shop['shopId']}/products")
@@ -418,6 +458,7 @@ def seed_shared_products(api, per_product):
                     "name": name,
                     "description": note,
                     "category": category,
+                    "unit": unit,
                     "tags": shop.get("tags", []) or ["phổ thông"],
                     "freshnessNote": note,
                     "freshnessScore": round(8.0 + 0.1 * index, 1),
@@ -469,12 +510,14 @@ def seed_price_history(api, changes_per_product):
                         "name": current["name"],
                         "description": current["description"],
                         "category": current["category"],
+                        "unit": current.get("unit") or "kg",
                         "tags": current["tags"],
                         "freshnessNote": note,
                         "freshnessScore": current["freshnessScore"],
                         "price": price,
                         "currency": current["currency"],
                         "status": current["status"],
+                        "changeReason": note,
                     },
                     token=token,
                 )
@@ -492,6 +535,7 @@ def seed(api, suffix, only=None):
     for index, shop in enumerate(wanted, start=1):
         email = f"seller{index}.{suffix}@vngrocery.demo"
         token = api.register(email, shop["name"])
+        token = api.become_seller(token)
         log(f"\n[{index}/{len(wanted)}] {shop['name']}")
 
         created = api.post(
@@ -500,6 +544,9 @@ def seed(api, suffix, only=None):
                 "name": shop["name"],
                 "description": shop["description"],
                 "address": shop["address"],
+                "phone": shop.get("phone", ""),
+                "zalo": shop.get("zalo", ""),
+                "openHours": shop.get("openHours", ""),
                 "latitude": shop["latitude"],
                 "longitude": shop["longitude"],
             },
@@ -509,13 +556,14 @@ def seed(api, suffix, only=None):
         log(f"    shop {shop_id}")
 
         product_ids = []
-        for name, price, score, note in shop["products"]:
+        for name, price, score, note, unit in shop["products"]:
             product = api.post(
                 f"/v1/shops/{shop_id}/products",
                 {
                     "name": name,
                     "description": note,
                     "category": shop["category"],
+                    "unit": unit,
                     "tags": shop["tags"],
                     "freshnessNote": note,
                     "freshnessScore": score,
@@ -534,13 +582,13 @@ def seed(api, suffix, only=None):
                 {
                     "shopId": shop_id,
                     "productId": product_id,
-                    "bundleId": f"lot-{suffix}-{random.randint(1000, 9999)}",
                     # Slightly below the listed score: a pledge is what the
                     # seller measured, not the ideal figure on the listing.
                     "score": round(score - random.uniform(0, 0.4), 1),
                     "category": shop["category"],
                     "confidence": round(random.uniform(0.86, 0.97), 2),
                     "imageHash": f"seed-{suffix}-{product_id[:8]}",
+                    "note": "Cam kết hàng nhập tươi trong ngày, kiểm tra trực tiếp tại sạp.",
                 },
                 token=token,
             )
@@ -560,20 +608,21 @@ def seed(api, suffix, only=None):
                     "isPercent": is_percent,
                     "minSpend": min_spend,
                     "expiresAt": expires.isoformat().replace("+00:00", "Z"),
-                    "note": "Áp dụng cho đơn mua tại quầy.",
+                    "note": "Áp dụng khi mua trực tiếp tại sạp.",
                 },
                 token=token,
             )
             log(f"    voucher {code}")
 
-        created_shops.append((shop_id, shop))
+        created_shops.append((shop_id, shop, product_ids))
 
     # Reviews come from buyers, and a shop only accepts one per account, so each
     # review needs its own reviewer.
     review_count = 0
+    report_count = 0
     reviewer_index = 0
-    for shop_id, shop in created_shops:
-        for rating, comment in shop["reviews"]:
+    for shop_id, shop, product_ids in created_shops:
+        for rev_i, (rating, comment) in enumerate(shop["reviews"]):
             reviewer_index += 1
             token = api.register(
                 f"buyer{reviewer_index}.{suffix}@vngrocery.demo",
@@ -585,9 +634,24 @@ def seed(api, suffix, only=None):
                 token=token,
             )
             review_count += 1
-    log(f"\n{review_count} đánh giá từ {reviewer_index} tài khoản người mua")
+            if rev_i == 0 and product_ids and report_count < 4:
+                pid, pscore = product_ids[0]
+                api.post(
+                    f"/v1/shops/{shop_id}/products/{pid}/freshness-reports",
+                    {
+                        "score": round(max(6.5, pscore - 0.2), 1),
+                        "category": shop["category"],
+                        "confidence": 0.92,
+                        "scoreSource": "device",
+                        "comment": "Chụp kiểm tra trực tiếp tại quầy bằng AI ONNX trên điện thoại.",
+                        "imageHash": f"seed-report-{suffix}-{pid[:8]}",
+                    },
+                    token=token,
+                )
+                report_count += 1
+    log(f"\n{review_count} đánh giá và {report_count} báo cáo độ tươi ONNX từ {reviewer_index} tài khoản người mua")
 
-    return created_shops
+    return [(shop_id, shop) for shop_id, shop, _ in created_shops]
 
 
 def report(api, shops):

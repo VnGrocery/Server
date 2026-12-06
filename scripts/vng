@@ -129,7 +129,7 @@ require_env_file() {
   if [[ ! -f "$SERVER_DIR/.env" ]]; then
     warn ".env not found - creating it from .env.example"
     cp "$SERVER_DIR/.env.example" "$SERVER_DIR/.env"
-    warn "Edit .env and set JWT_SECRET / OPENAI_API_KEY before using the API for real."
+    warn "Edit .env and set JWT_SECRET before using the API for real."
   fi
 }
 
@@ -227,7 +227,15 @@ case "$COMMAND" in
     ;;
 
   down)    info "Stopping stack"; dc down "$@" ;;
-  restart) info "Restarting stack"; dc down; dc up -d --build; dc ps ;;
+  restart)
+    require_env_file
+    require_contract
+    info "Restarting stack"
+    dc down
+    ensure_vault
+    dc up -d --build
+    dc ps
+    ;;
   status)  dc ps ;;
   logs)    if [[ $# -gt 0 ]]; then dc logs -f "$1"; else dc logs -f; fi ;;
   config)  dc config ;;

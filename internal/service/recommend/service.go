@@ -99,12 +99,10 @@ type ShopSuggestion struct {
 
 const defaultLimit = 10
 
-// Suggest returns shops and products for one reader.
+// Suggest returns shops and products for one reader (or popular/nearby items
+// when UserID is empty for a guest shopper).
 func (s *Service) Suggest(ctx context.Context, input Input) (Result, error) {
 	userID := strings.TrimSpace(input.UserID)
-	if userID == "" {
-		return Result{}, fmt.Errorf("userId is required")
-	}
 	if s.shops == nil || s.products == nil {
 		return Result{}, fmt.Errorf("recommendation dependencies are not configured")
 	}
@@ -114,13 +112,22 @@ func (s *Service) Suggest(ctx context.Context, input Input) (Result, error) {
 		limit = defaultLimit
 	}
 
-	signals, err := s.signalsFor(ctx, userID)
-	if err != nil {
-		return Result{}, err
+	signals := Signals{
+		CategoryWeight: map[string]float64{},
+		ShopsRated:     map[string]bool{},
+	}
+	if userID != "" {
+		var err error
+		signals, err = s.signalsFor(ctx, userID)
+		if err != nil {
+			return Result{}, err
+		}
 	}
 
 	// The same listing the discovery screens use, so a suggestion can never
-	// point at a shop those screens would have hidden.
+	// point at a shop those screens would have hidden. If nothing falls inside
+	// the requested radius (e.g. emulator default GPS or a new region), fall
+	// back to the wider active catalogue so Home never renders empty.
 	listed, err := s.shops.List(ctx, shopsvc.ListInput{
 		Page:     1,
 		PageSize: 200,
@@ -128,6 +135,15 @@ func (s *Service) Suggest(ctx context.Context, input Input) (Result, error) {
 	})
 	if err != nil {
 		return Result{}, err
+	}
+	if len(listed.Items) == 0 && input.Near.Valid() {
+		listed, err = s.shops.List(ctx, shopsvc.ListInput{
+			Page:     1,
+			PageSize: 200,
+		})
+		if err != nil {
+			return Result{}, err
+		}
 	}
 
 	shopByID := make(map[string]shopsvc.ShopView, len(listed.Items))
@@ -188,53 +204,50 @@ func (s *Service) signalsFor(ctx context.Context, userID string) (Signals, error
 	}
 
 	if s.reviews != nil {
-		reviews, err := s.reviews.ListByReviewerUserID(ctx, userID)
-		if err != nil {
-			return Signals{}, err
-		}
-		for _, review := range reviews {
-			signals.ShopsRated[review.ShopID] = true
-			signals.Count++
-			// A review is about a shop, so the categories it speaks for are the
-			// ones that shop sells.
-			for _, category := range shopCategories(ctx, s.products, review.ShopID) {
-				signals.CategoryWeight[category] += weightReview
+		if reviews, err := s.reviews.ListByReviewerUserID(ctx, userID); err == nil {
+			for _, review := range reviews {
+				if review.Status != "" && review.Status != "active" {
+					continue
+				}
+				signals.ShopsRated[review.ShopID] = true
+				signals.Count++
+				// A review is about a shop, so the categories it speaks for are the
+				// ones that shop sells.
+				for _, category := range shopCategories(ctx, s.products, review.ShopID) {
+					signals.CategoryWeight[category] += weightReview
+				}
 			}
 		}
 	}
 
 	if s.checks != nil {
-		checks, err := s.checks.ListByBuyerUserID(ctx, userID)
-		if err != nil {
-			return Signals{}, err
-		}
-		for _, check := range checks {
-			signals.Count++
-			// The pledged category is what the seller declared; the actual one
-			// is what the photo showed. Either identifies the product.
-			category := strings.TrimSpace(check.ActualCategory)
-			if category == "" {
-				category = strings.TrimSpace(check.PledgedCategory)
-			}
-			if category != "" {
-				signals.CategoryWeight[category] += weightCheck
+		if checks, err := s.checks.ListByBuyerUserID(ctx, userID); err == nil {
+			for _, check := range checks {
+				signals.Count++
+				// The pledged category is what the seller declared; the actual one
+				// is what the photo showed. Either identifies the product.
+				category := strings.TrimSpace(check.ActualCategory)
+				if category == "" {
+					category = strings.TrimSpace(check.PledgedCategory)
+				}
+				if category != "" {
+					signals.CategoryWeight[category] += weightCheck
+				}
 			}
 		}
 	}
 
 	if s.userVouch != nil && s.vouchers != nil {
-		saved, err := s.userVouch.ListByUserID(ctx, userID)
-		if err != nil {
-			return Signals{}, err
-		}
-		for _, item := range saved {
-			voucher, err := s.vouchers.GetByID(ctx, item.VoucherID)
-			if err != nil || voucher.ShopID == "" {
-				continue
-			}
-			signals.Count++
-			for _, category := range shopCategories(ctx, s.products, voucher.ShopID) {
-				signals.CategoryWeight[category] += weightVoucher
+		if saved, err := s.userVouch.ListByUserID(ctx, userID); err == nil {
+			for _, item := range saved {
+				voucher, err := s.vouchers.GetByID(ctx, item.VoucherID)
+				if err != nil || voucher.ShopID == "" {
+					continue
+				}
+				signals.Count++
+				for _, category := range shopCategories(ctx, s.products, voucher.ShopID) {
+					signals.CategoryWeight[category] += weightVoucher
+				}
 			}
 		}
 	}
@@ -255,7 +268,7 @@ func (s *Service) productCandidates(
 			continue
 		}
 		for _, product := range products {
-			if product.Status != publishedStatus {
+			if product.Status != publishedStatus && product.Status != "active" {
 				continue
 			}
 			byID[product.ProductID] = product

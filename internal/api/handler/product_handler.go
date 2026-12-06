@@ -69,6 +69,7 @@ func (h *ProductHandler) Create(c *gin.Context) {
 		FreshnessNote:  request.FreshnessNote,
 		FreshnessScore: request.FreshnessScore,
 		Price:          request.Price,
+		Unit:           request.Unit,
 		Currency:       request.Currency,
 		Status:         request.Status,
 	})
@@ -111,6 +112,7 @@ func (h *ProductHandler) Update(c *gin.Context) {
 		FreshnessNote:   request.FreshnessNote,
 		FreshnessScore:  request.FreshnessScore,
 		Price:           request.Price,
+		Unit:            request.Unit,
 		Currency:        request.Currency,
 		Status:          request.Status,
 	})
@@ -336,6 +338,7 @@ func (h *ProductHandler) BulkUpsert(c *gin.Context) {
 	items := make([]productsvc.BulkUpsertItemInput, 0, len(request.Items))
 	for _, item := range request.Items {
 		items = append(items, productsvc.BulkUpsertItemInput{
+			ChangeReason:    item.ChangeReason,
 			ProductID:       item.ProductID,
 			ExpectedVersion: item.ExpectedVersion,
 			Name:            item.Name,
@@ -343,9 +346,15 @@ func (h *ProductHandler) BulkUpsert(c *gin.Context) {
 			Category:        item.Category,
 			Tags:            item.Tags,
 			ImageURLs:       item.ImageURLs,
+			Specs:           toDomainSpecs(item.Specs),
+			DescBlocks:      toDomainDescBlocks(item.DescBlocks),
+			Certifications:  toDomainCertifications(item.Certifications),
+			Videos:          toDomainMedia(item.Videos),
+			Audios:          toDomainMedia(item.Audios),
 			FreshnessNote:   item.FreshnessNote,
 			FreshnessScore:  item.FreshnessScore,
 			Price:           item.Price,
+			Unit:            item.Unit,
 			Currency:        item.Currency,
 			Status:          item.Status,
 		})
@@ -668,6 +677,7 @@ func toProductResponse(product domain.Product) dto.ProductResponse {
 		FreshnessNote:     product.FreshnessNote,
 		FreshnessScore:    product.FreshnessScore,
 		Price:             product.Price,
+		Unit:              product.Unit,
 		Currency:          product.Currency,
 		Status:            product.Status,
 		Version:           product.Version,

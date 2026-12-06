@@ -4,10 +4,12 @@ import (
 	"context"
 	"math"
 	"sort"
+	"strings"
 	"time"
 
 	"vngrocery/internal/domain"
 	"vngrocery/internal/repository"
+	shopsvc "vngrocery/internal/service/shop"
 )
 
 // MarketPrice is what every shop selling the same product charges for it.
@@ -87,13 +89,26 @@ func (s *Service) Market(ctx context.Context, product domain.Product, windowDays
 		return MarketPrice{}, err
 	}
 
+	activeShops := make(map[string]bool)
 	matches := make([]domain.Product, 0, 4)
 	for _, candidate := range all {
-		if candidate.Status != ProductStatusPublished {
+		if !isPublicProductStatus(candidate.Status) {
 			continue
 		}
 		if CatalogKey(candidate.Name, candidate.Category) != key {
 			continue
+		}
+		if s.shops != nil {
+			active, known := activeShops[candidate.ShopID]
+			if !known {
+				shop, shopErr := s.shops.GetByID(ctx, candidate.ShopID)
+				status := strings.TrimSpace(shop.Status)
+				active = shopErr == nil && shop.ShopID != "" && (status == "" || strings.EqualFold(status, shopsvc.ShopStatusActive))
+				activeShops[candidate.ShopID] = active
+			}
+			if !active {
+				continue
+			}
 		}
 		matches = append(matches, candidate)
 	}

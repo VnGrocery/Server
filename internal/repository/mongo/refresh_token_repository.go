@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -29,4 +30,17 @@ func (r *RefreshTokenRepository) GetByTokenHash(ctx context.Context, tokenHash s
 		return domain.RefreshToken{}, err
 	}
 	return token, nil
+}
+
+func (r *RefreshTokenRepository) RevokeByUserID(ctx context.Context, userID string, revokedAt time.Time) error {
+	_, err := r.collection.UpdateMany(
+		ctx,
+		bson.M{"userId": strings.TrimSpace(userID), "status": "active"},
+		bson.M{"$set": bson.M{
+			"status":    "revoked",
+			"revokedAt": revokedAt.UTC(),
+			"updatedAt": revokedAt.UTC(),
+		}},
+	)
+	return err
 }

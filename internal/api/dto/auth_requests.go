@@ -9,8 +9,9 @@ type RegisterRequest struct {
 }
 
 type LoginRequest struct {
-	Email    string `json:"email"`
-	Password string `json:"password"`
+	Email     string `json:"email"`
+	Password  string `json:"password"`
+	AdminOnly bool   `json:"adminOnly,omitempty"`
 }
 
 type GoogleLoginRequest struct {
@@ -56,4 +57,5 @@ type AuthTokenResponse struct {
 	FirstName    string `json:"firstName,omitempty"`
 	LastName     string `json:"lastName,omitempty"`
 	PublicKey    string `json:"publicKey,omitempty"`
+	Version      int    `json:"version"`
 }

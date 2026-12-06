@@ -89,13 +89,18 @@ func (s *Service) Commit(ctx context.Context, input CommitInput) (domain.Pledge,
 		return domain.Pledge{}, fmt.Errorf("shop repository is not configured")
 	}
 	shop, err := s.shops.GetByID(ctx, strings.TrimSpace(input.ShopID))
-	if err != nil {
+	if err != nil || shop.ShopID == "" || strings.EqualFold(strings.TrimSpace(shop.Status), "deleted") {
 		return domain.Pledge{}, fmt.Errorf("%w: %v", ErrShopNotFound, err)
 	}
 	if shop.OwnerUserID != strings.TrimSpace(input.CreatedByUserID) {
 		return domain.Pledge{}, ErrShopOwnership
 	}
+	if strings.TrimSpace(shop.Status) != "" && !strings.EqualFold(strings.TrimSpace(shop.Status), "active") {
+		return domain.Pledge{}, fmt.Errorf("%w: gian hàng hiện không hoạt động", ErrInvalidCommit)
+	}
 	productID := strings.TrimSpace(input.ProductID)
+	var linkedProduct domain.Product
+	hasLinkedProduct := false
 	if productID != "" {
 		if s.products == nil {
 			return domain.Pledge{}, fmt.Errorf("product repository is not configured")
@@ -107,6 +112,12 @@ func (s *Service) Commit(ctx context.Context, input CommitInput) (domain.Pledge,
 		if product.ShopID != strings.TrimSpace(input.ShopID) {
 			return domain.Pledge{}, fmt.Errorf("%w: productId does not belong to shop", ErrInvalidCommit)
 		}
+		statusLower := strings.ToLower(strings.TrimSpace(product.Status))
+		if statusLower == "deleted" || statusLower == "archived" || statusLower == "suspended" {
+			return domain.Pledge{}, fmt.Errorf("%w: sản phẩm không còn hoạt động", ErrInvalidCommit)
+		}
+		linkedProduct = product
+		hasLinkedProduct = true
 	}
 
 	now := s.now().UTC()
@@ -143,6 +154,11 @@ func (s *Service) Commit(ctx context.Context, input CommitInput) (domain.Pledge,
 	if err := s.pledges.Save(ctx, pledge); err != nil {
 		return domain.Pledge{}, err
 	}
+	if hasLinkedProduct && s.products != nil {
+		linkedProduct.FreshnessScore = pledge.Score
+		linkedProduct.UpdatedAt = now
+		_ = s.products.Save(ctx, linkedProduct)
+	}
 	if s.audit != nil {
 		if err := s.audit.Log(ctx, audit.Input{
 			ActorUserID:     pledge.CreatedByUserID,
@@ -175,11 +191,14 @@ func (s *Service) GetPledgeForSeller(ctx context.Context, shopID, pledgeID, sell
 	}
 
 	shop, err := s.shops.GetByID(ctx, shopID)
-	if err != nil {
+	if err != nil || shop.ShopID == "" || strings.EqualFold(strings.TrimSpace(shop.Status), "deleted") {
 		return domain.Pledge{}, fmt.Errorf("%w: %v", ErrShopNotFound, err)
 	}
 	if shop.OwnerUserID != sellerUserID {
 		return domain.Pledge{}, ErrShopOwnership
+	}
+	if strings.TrimSpace(shop.Status) != "" && !strings.EqualFold(strings.TrimSpace(shop.Status), "active") {
+		return domain.Pledge{}, fmt.Errorf("%w: gian hàng hiện không hoạt động", ErrInvalidCommit)
 	}
 
 	pledge, err := s.pledges.GetByID(ctx, pledgeID)

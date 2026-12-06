@@ -217,9 +217,9 @@ func verifyEvent(event domain.EventLog, previous *domain.EventLog) (EventVerific
 	signatureValid := false
 	if strings.EqualFold(strings.TrimSpace(event.KeyAlgorithm), "Ed25519") {
 		publicKey, err := base64.StdEncoding.DecodeString(strings.TrimSpace(event.PublicKey))
-		if err == nil {
+		if err == nil && len(publicKey) == ed25519.PublicKeySize {
 			signature, err := base64.StdEncoding.DecodeString(strings.TrimSpace(event.Signature))
-			if err == nil {
+			if err == nil && len(signature) == ed25519.SignatureSize {
 				signatureValid = ed25519.Verify(ed25519.PublicKey(publicKey), envelopeBytes, signature)
 			}
 		}

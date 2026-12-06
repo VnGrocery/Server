@@ -8,6 +8,9 @@ type Shop struct {
 	Name        string  `firestore:"name"`
 	Description string  `firestore:"description"`
 	Address     string  `firestore:"address"`
+	Phone       string  `firestore:"phone"`
+	Zalo        string  `firestore:"zalo"`
+	OpenHours   string  `firestore:"openHours"`
 	Latitude    float64 `firestore:"latitude"`
 	Longitude   float64 `firestore:"longitude"`
 	Status      string  `firestore:"status"`

@@ -122,7 +122,18 @@ func (s *Service) ListShop(ctx context.Context, shopID string) ([]domain.Voucher
 	if strings.TrimSpace(shopID) == "" {
 		return nil, ErrInvalid
 	}
-	return s.vouchers.ListByShopID(ctx, shopID)
+	vouchers, err := s.vouchers.ListByShopID(ctx, shopID)
+	if err != nil {
+		return nil, err
+	}
+	public := make([]domain.Voucher, 0, len(vouchers))
+	for _, voucher := range vouchers {
+		if voucher.Manual {
+			continue
+		}
+		public = append(public, voucher)
+	}
+	return public, nil
 }
 
 // Featured is one live offer plus the shop it belongs to, ready to advertise.
@@ -150,6 +161,9 @@ func (s *Service) ListFeatured(ctx context.Context, limit int) ([]Featured, erro
 		if len(featured) >= limit {
 			break
 		}
+		if voucher.Manual {
+			continue
+		}
 		if now.After(voucher.ExpiresAt) {
 			continue
 		}
@@ -161,8 +175,9 @@ func (s *Service) ListFeatured(ctx context.Context, limit int) ([]Featured, erro
 		name, ok := names[voucher.ShopID]
 		if !ok {
 			shop, err := s.shops.GetByID(ctx, voucher.ShopID)
-			if err != nil || shop.ShopID == "" {
-				// A voucher whose shop is gone cannot be redeemed anywhere.
+			shopStatus := strings.TrimSpace(shop.Status)
+			if err != nil || shop.ShopID == "" || (shopStatus != "" && !strings.EqualFold(shopStatus, "active")) {
+				// A voucher whose shop is gone or suspended cannot be redeemed anywhere.
 				names[voucher.ShopID] = ""
 				continue
 			}
@@ -183,20 +198,32 @@ func (s *Service) Check(ctx context.Context, input CheckInput) (CheckResult, err
 	}
 	voucher, err := s.vouchers.GetByCode(ctx, input.Code)
 	result := CheckResult{FinalPrice: input.OrderValue}
-	if err != nil || voucher.VoucherID == "" {
+	if err != nil || voucher.VoucherID == "" || voucher.Manual {
 		result.Message = "Không tìm thấy voucher này"
 		return result, nil
 	}
 	result.Voucher = &voucher
+	shopInactive := false
+	if s.shops != nil {
+		shop, shopErr := s.shops.GetByID(ctx, voucher.ShopID)
+		shopStatus := strings.TrimSpace(shop.Status)
+		if shopErr != nil || shop.ShopID == "" || (shopStatus != "" && !strings.EqualFold(shopStatus, "active")) {
+			shopInactive = true
+		}
+	}
 	switch {
 	case !voucher.Active:
 		result.Message = "Voucher đang tạm khóa"
+	case shopInactive:
+		result.Message = "Gian hàng của voucher này hiện không hoạt động"
 	case voucher.ShopID != input.ShopID:
 		result.Message = "Voucher không áp dụng cho cửa hàng này"
 	case s.now().After(voucher.ExpiresAt):
 		result.Message = "Voucher đã hết hạn"
+	case voucher.TotalQuantity > 0 && voucher.ClaimedCount >= voucher.TotalQuantity:
+		result.Message = "Voucher đã hết lượt sử dụng"
 	case input.OrderValue < voucher.MinSpend:
-		result.Message = "Đơn hàng chưa đạt giá trị tối thiểu"
+		result.Message = "Tổng giá trị mua tại sạp chưa đạt mức tối thiểu"
 	default:
 		discount := voucher.DiscountValue
 		if voucher.IsPercent {
@@ -230,8 +257,23 @@ func (s *Service) SaveToWallet(ctx context.Context, userID, voucherID string) (W
 	if err != nil {
 		return WalletItem{}, err
 	}
+	if voucher.Manual {
+		return WalletItem{}, ErrForbidden
+	}
+	return s.saveToWalletInternal(ctx, userID, voucher)
+}
+
+func (s *Service) saveToWalletInternal(ctx context.Context, userID string, voucher domain.Voucher) (WalletItem, error) {
+	voucherID := voucher.VoucherID
 	if existing, _ := s.wallets.GetByUserAndVoucher(ctx, userID, voucherID); existing.UserVoucherID != "" {
 		return WalletItem{UserVoucher: existing, Voucher: voucher}, nil
+	}
+	if s.shops != nil {
+		shop, shopErr := s.shops.GetByID(ctx, voucher.ShopID)
+		shopStatus := strings.TrimSpace(shop.Status)
+		if shopErr != nil || shop.ShopID == "" || (shopStatus != "" && !strings.EqualFold(shopStatus, "active")) {
+			return WalletItem{}, ErrExpired
+		}
 	}
 	if !voucher.Active || !s.now().Before(voucher.ExpiresAt) {
 		return WalletItem{}, ErrExpired
@@ -262,6 +304,9 @@ func (s *Service) AddManual(ctx context.Context, userID string, input CreateInpu
 	if userID == "" || input.ShopID == "" || input.Code == "" || input.Title == "" || input.ExpiresAt.IsZero() {
 		return WalletItem{}, ErrInvalid
 	}
+	if !s.now().Before(input.ExpiresAt) {
+		return WalletItem{}, ErrExpired
+	}
 	if shop, err := s.shops.GetByID(ctx, input.ShopID); err != nil || shop.ShopID == "" {
 		return WalletItem{}, ErrNotFound
 	}
@@ -277,7 +322,7 @@ func (s *Service) AddManual(ctx context.Context, userID string, input CreateInpu
 	if err := s.vouchers.Save(ctx, voucher); err != nil {
 		return WalletItem{}, err
 	}
-	return s.SaveToWallet(ctx, userID, voucher.VoucherID)
+	return s.saveToWalletInternal(ctx, userID, voucher)
 }
 
 func (s *Service) Wallet(ctx context.Context, userID string) ([]WalletItem, error) {

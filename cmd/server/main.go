@@ -22,6 +22,7 @@ import (
 	adminstatsservice "vngrocery/internal/service/adminstats"
 	auditservice "vngrocery/internal/service/audit"
 	authservice "vngrocery/internal/service/auth"
+	blockscanservice "vngrocery/internal/service/blockscan"
 	bundletokenservice "vngrocery/internal/service/bundletoken"
 	buyerservice "vngrocery/internal/service/buyer"
 	commentservice "vngrocery/internal/service/comment"
@@ -200,8 +201,9 @@ func main() {
 	integrityManager.SetFreshnessReportRepository(productFreshnessReportRepository)
 	integrityManager.SetNotifier(alertAdapter{client: alertNotifier})
 	integrityManager.SetObserver(metrics)
+	var besuClient *besupkg.Client
 	if cfg.BesuEnabled {
-		besuClient := besupkg.NewClient(besupkg.Config{
+		besuClient = besupkg.NewClient(besupkg.Config{
 			RPCURL:          cfg.BesuRPCURL,
 			RPCURLs:         splitCommaSeparated(cfg.BesuRPCURLs),
 			ContractAddress: cfg.BesuContractAddress,
@@ -298,6 +300,18 @@ func main() {
 	)
 	adminStatsManager.SetPledgeRepository(pledgeRepository)
 	adminStatsHandler := handler.NewAdminStatsHandler(adminStatsManager)
+	var explorerChain blockscanservice.ExplorerChain
+	if besuClient != nil {
+		explorerChain = besuClient
+	}
+	blockscanManager := blockscanservice.NewService(
+		explorerChain,
+		pledgeRepository,
+		shopRepository,
+		productRepository,
+		productFreshnessReportRepository,
+	)
+	blockscanHandler := handler.NewBlockscanHandler(blockscanManager)
 	eventLogHandler := handler.NewEventLogHandler(auditQueryService)
 	productHandler := handler.NewProductHandler(productManager)
 	sellerHandler := handler.NewSellerHandler(visionScorer, sellerCommitService)
@@ -363,6 +377,7 @@ func main() {
 		AdminUserHandler:          adminUserHandler,
 		SettingsHandler:           settingsHandler,
 		AdminStatsHandler:         adminStatsHandler,
+		BlockscanHandler:          blockscanHandler,
 		EventLogHandler:           eventLogHandler,
 		MediaHandler:              mediaHandler,
 		ProductHandler:            productHandler,

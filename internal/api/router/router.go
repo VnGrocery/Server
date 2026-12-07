@@ -18,6 +18,7 @@ type Dependencies struct {
 	AdminUserHandler          *handler.AdminUserHandler
 	SettingsHandler           *handler.SettingsHandler
 	AdminStatsHandler         *handler.AdminStatsHandler
+	BlockscanHandler          *handler.BlockscanHandler
 	EventLogHandler           *handler.EventLogHandler
 	MediaHandler              *handler.MediaHandler
 	ProductHandler            *handler.ProductHandler
@@ -197,6 +198,13 @@ func New(deps Dependencies) *gin.Engine {
 		v1.GET("/admin/buyer-checks", deps.AuthMiddleware.Handle(), deps.AdminMiddleware.Handle(), deps.BuyerHandler.ListAdmin)
 		v1.GET("/admin/product-freshness-reports", deps.AuthMiddleware.Handle(), deps.AdminMiddleware.Handle(), deps.ProductHandler.ListFreshnessReportsAdmin)
 		v1.GET("/admin/stats", deps.AuthMiddleware.Handle(), deps.AdminMiddleware.Handle(), deps.AdminStatsHandler.Get)
+		if deps.BlockscanHandler != nil {
+			v1.GET("/admin/blockscan/overview", deps.AuthMiddleware.Handle(), deps.AdminMiddleware.Handle(), deps.BlockscanHandler.Overview)
+			v1.GET("/admin/blockscan/blocks/:ref", deps.AuthMiddleware.Handle(), deps.AdminMiddleware.Handle(), deps.BlockscanHandler.GetBlock)
+			v1.GET("/admin/blockscan/tx/:txHash", deps.AuthMiddleware.Handle(), deps.AdminMiddleware.Handle(), deps.BlockscanHandler.GetTransaction)
+			v1.GET("/admin/blockscan/records/:recordId", deps.AuthMiddleware.Handle(), deps.AdminMiddleware.Handle(), deps.BlockscanHandler.LookupRecord)
+			v1.GET("/admin/blockscan/search", deps.AuthMiddleware.Handle(), deps.AdminMiddleware.Handle(), deps.BlockscanHandler.Search)
+		}
 		v1.GET("/admin/settings", deps.AuthMiddleware.Handle(), deps.AdminMiddleware.Handle(), deps.SettingsHandler.Get)
 		v1.PUT("/admin/settings", deps.AuthMiddleware.Handle(), deps.AdminMiddleware.Handle(), deps.SettingsHandler.Update)
 		v1.GET("/admin/users", deps.AuthMiddleware.Handle(), deps.AdminMiddleware.Handle(), deps.AdminUserHandler.List)

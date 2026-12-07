@@ -773,3 +773,66 @@ func TestListMineWithoutACatalogueStillReturnsTheChecks(t *testing.T) {
 		t.Fatalf("unexpected result: %#v", items)
 	}
 }
+
+func TestModerateResolvesPendingVerdictAndClearsAwaitingReason(t *testing.T) {
+	cases := []struct {
+		name           string
+		targetStatus   string
+		expectedVerdict string
+		expectedTrusted bool
+	}{
+		{name: "confirm pending check", targetStatus: BuyerCheckStatusCompleted, expectedVerdict: "trusted", expectedTrusted: true},
+		{name: "flag pending check", targetStatus: BuyerCheckStatusFlagged, expectedVerdict: "warning", expectedTrusted: false},
+		{name: "reject pending check", targetStatus: BuyerCheckStatusRejected, expectedVerdict: "rejected", expectedTrusted: false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var saved domain.BuyerCheck
+			service := NewService(
+				pledgeRepositoryStub{},
+				buyerCheckRepositoryStub{
+					getByID: func(context.Context, string) (domain.BuyerCheck, error) {
+						return domain.BuyerCheck{
+							CheckID: "check-pending-1",
+							Status:  BuyerCheckStatusPendingReview,
+							Verdict: VerdictPending,
+							Version: 1,
+							Trusted: false,
+							Reasons: []string{"awaiting_ai_review"},
+						}, nil
+					},
+					save: func(_ context.Context, check domain.BuyerCheck) error {
+						saved = check
+						return nil
+					},
+				},
+				userRepositoryStub{},
+				nil,
+				nil,
+			)
+
+			updated, err := service.Moderate(context.Background(), ModerateInput{
+				CheckID:         "check-pending-1",
+				ModeratorUserID: "admin-1",
+				ExpectedVersion: 1,
+				Status:          tc.targetStatus,
+				ModerationNote:  "Quản trị đã kiểm tra",
+			})
+			if err != nil {
+				t.Fatalf("Moderate failed: %v", err)
+			}
+			if updated.Status != tc.targetStatus || updated.Verdict != tc.expectedVerdict || updated.Trusted != tc.expectedTrusted {
+				t.Fatalf("unexpected moderated check: status=%q verdict=%q trusted=%v", updated.Status, updated.Verdict, updated.Trusted)
+			}
+			for _, r := range updated.Reasons {
+				if r == "awaiting_ai_review" {
+					t.Fatalf("expected awaiting_ai_review to be cleared, got %v", updated.Reasons)
+				}
+			}
+			if saved.Verdict != tc.expectedVerdict {
+				t.Fatalf("expected persisted verdict %q, got %q", tc.expectedVerdict, saved.Verdict)
+			}
+		})
+	}
+}

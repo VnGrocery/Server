@@ -420,6 +420,24 @@ func (s *Service) Moderate(ctx context.Context, input ModerateInput) (domain.Buy
 	check.Version++
 	check.ModeratedByUserID = strings.TrimSpace(input.ModeratorUserID)
 	check.ModerationNote = strings.TrimSpace(input.ModerationNote)
+	check.Reasons = removeReason(check.Reasons, "awaiting_ai_review")
+	if strings.EqualFold(strings.TrimSpace(check.Verdict), VerdictPending) || strings.TrimSpace(check.Verdict) == "" {
+		switch status {
+		case BuyerCheckStatusCompleted:
+			check.Verdict = "trusted"
+			check.Trusted = true
+			check.CategoryMatch = true
+		case BuyerCheckStatusFlagged:
+			check.Verdict = "warning"
+			check.Trusted = false
+		case BuyerCheckStatusRejected:
+			check.Verdict = "rejected"
+			check.Trusted = false
+		}
+	} else if strings.EqualFold(strings.TrimSpace(check.Verdict), BuyerCheckStatusRejected) && status == BuyerCheckStatusCompleted {
+		check.Verdict = "trusted"
+		check.Trusted = true
+	}
 	now := s.now().UTC()
 	check.ModeratedAt = &now
 	check.UpdatedAt = now
@@ -922,4 +940,18 @@ func validateModerationStatus(status string) (string, error) {
 	default:
 		return "", fmt.Errorf("%w: invalid status", ErrInvalidCheck)
 	}
+}
+
+func removeReason(reasons []string, target string) []string {
+	if len(reasons) == 0 {
+		return reasons
+	}
+	filtered := make([]string, 0, len(reasons))
+	for _, r := range reasons {
+		if strings.EqualFold(strings.TrimSpace(r), target) {
+			continue
+		}
+		filtered = append(filtered, r)
+	}
+	return filtered
 }

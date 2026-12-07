@@ -313,7 +313,7 @@ func (c *Client) rpc(ctx context.Context, method string, params any, out any) er
 	if len(c.rpcURLs) == 0 {
 		return fmt.Errorf("BESU_RPC_URL or BESU_RPC_URLS is required")
 	}
-	if c.contractAddress == "" && method != "eth_getTransactionReceipt" && method != "eth_getBlockByNumber" {
+	if c.contractAddress == "" && methodRequiresContract(method) {
 		return fmt.Errorf("BESU_CONTRACT_ADDRESS is required")
 	}
 	if c.fromAddress == "" && (method == "eth_sendTransaction" || method == "eth_getTransactionCount") {
